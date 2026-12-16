@@ -1,6 +1,0 @@
-{
-  "version": "0.0.1",
-  "configurations": [
-    { "name": "payway-api", "runtimeExecutable": "npm", "runtimeArgs": ["run", "start:dev"], "port": 3200 }
-  ]
-}
