@@ -13,8 +13,8 @@ export function setupApp(app: INestApplication): void {
   app.enableShutdownHooks();
 
   const config = new DocumentBuilder()
-    .setTitle('PayWay QR Payment API')
-    .setDescription('Accept ABA KHQR, WeChat Pay and Alipay payments through ABA PayWay.')
+    .setTitle('PayWay Wallet API')
+    .setDescription('Wallets topped up through ABA PayWay: KHQR payments, refunds and daily reconciliation.')
     .setVersion('1.0')
     .addBearerAuth({ type: 'http', scheme: 'bearer', description: 'Token from /auth/login' })
     .addApiKey({ type: 'apiKey', in: 'header', name: API_KEY_HEADER }, API_KEY_HEADER)

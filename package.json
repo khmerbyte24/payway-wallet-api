@@ -1,8 +1,9 @@
 {
   "name": "payway-api",
   "version": "1.0.0",
-  "description": "ABA PayWay QR payment API (NestJS, PostgreSQL, OpenAPI)",
+  "description": "Wallet API for ABA PayWay KHQR payments (NestJS, PostgreSQL, OpenAPI)",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
