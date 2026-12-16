@@ -1,0 +1,81 @@
+import {
+  Catch,
+  HttpException,
+  HttpStatus,
+  Logger,
+  type ArgumentsHost,
+  type ExceptionFilter,
+} from '@nestjs/common';
+import type { Response } from 'express';
+import { PaywayRejectedError, PaywayUnavailableError } from '../payway/payway.errors.js';
+
+interface ApiError {
+  status: number;
+  code: string;
+  message: string;
+}
+
+/** Turns every error into { success: false, error: { code, message } }. */
+@Catch()
+export class ApiExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(ApiExceptionFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const { status, code, message } = this.describe(exception);
+    host
+      .switchToHttp()
+      .getResponse<Response>()
+      .status(status)
+      .json({ success: false, error: { code, message } });
+  }
+
+  private describe(exception: unknown): ApiError {
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      return { status, code: readCode(exception), message: readMessage(exception) };
+    }
+    if (exception instanceof PaywayRejectedError) {
+      this.logger.warn(`${exception.message} (trace ${exception.traceId ?? 'none'})`);
+      return {
+        status: HttpStatus.BAD_GATEWAY,
+        code: `PAYWAY_${exception.paywayCode}`,
+        message: exception.paywayMessage,
+      };
+    }
+    if (exception instanceof PaywayUnavailableError) {
+      this.logger.error(exception.message, describeCause(exception.cause));
+      return {
+        status: HttpStatus.BAD_GATEWAY,
+        code: 'PAYWAY_UNAVAILABLE',
+        message: 'PayWay is unavailable, please try again',
+      };
+    }
+    this.logger.error(exception instanceof Error ? exception.stack : String(exception));
+    return {
+      status: HttpStatus.INTERNAL_SERVER_ERROR,
+      code: 'INTERNAL_SERVER_ERROR',
+      message: 'Internal server error',
+    };
+  }
+}
+
+/** Exceptions may carry their own code, when clients must tell them apart. */
+function readCode(exception: HttpException): string {
+  const response = exception.getResponse();
+  if (typeof response === 'object' && 'code' in response) return String(response.code);
+  return HttpStatus[exception.getStatus()] ?? 'ERROR';
+}
+
+function readMessage(exception: HttpException): string {
+  const response = exception.getResponse();
+  if (typeof response === 'object' && 'message' in response) {
+    // ValidationPipe reports one message per invalid field.
+    const { message } = response;
+    return Array.isArray(message) ? message.join('; ') : String(message);
+  }
+  return exception.message;
+}
+
+function describeCause(cause: unknown): string | undefined {
+  return cause instanceof Error ? cause.stack : undefined;
+}
