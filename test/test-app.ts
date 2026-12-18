@@ -12,6 +12,7 @@ import { hashPassword } from '../src/auth/password.js';
 import { BackgroundTasks } from '../src/common/background-tasks.js';
 import { Env } from '../src/config/env.js';
 import { MailService, type Mail } from '../src/mail/mail.service.js';
+import { BAKONG_ACCOUNT, BAKONG_TOKEN, FakeBakong } from './fake-bakong.js';
 import { FakePayway, MERCHANT_ID, PAYWAY_KEY, PAYWAY_RSA_KEY } from './fake-payway.js';
 
 export const PASSWORD = 'correct-horse-battery';
@@ -32,7 +33,7 @@ function migrate(): void {
   isMigrated = true;
 }
 
-/** The real app on a test database, talking to a fake PayWay. */
+/** The real app on a test database, talking to a fake PayWay and a fake Bakong. */
 export class TestApp {
   /** For checks and setup in raw SQL, apart from the app's own connections. */
   private readonly db = new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
@@ -40,6 +41,7 @@ export class TestApp {
   private constructor(
     readonly app: INestApplication<App>,
     readonly payway: FakePayway,
+    readonly bakong: FakeBakong,
     /** Every email the app sent since the last clear(). */
     readonly outbox: Mail[],
   ) {}
@@ -47,6 +49,7 @@ export class TestApp {
   static async start(overrides: Partial<Env> = {}): Promise<TestApp> {
     migrate();
     const payway = new FakePayway();
+    const bakong = new FakeBakong();
     const env: Env = {
       PORT: 3200,
       DATABASE_URL,
@@ -58,6 +61,12 @@ export class TestApp {
       PAYWAY_CALLBACK_URL: 'https://shop.test/api/v1/payway/callback',
       PAYWAY_QR_TEMPLATE: 'template3_color',
       PAYWAY_TIMEOUT_MS: 2000,
+      BAKONG_BASE_URL: await bakong.start(),
+      BAKONG_ACCOUNT_ID: BAKONG_ACCOUNT,
+      BAKONG_TOKEN,
+      BAKONG_MERCHANT_NAME: 'Test Shop',
+      BAKONG_MERCHANT_CITY: 'Phnom Penh',
+      BAKONG_TIMEOUT_MS: 2000,
       THROTTLE_LIMIT: 1000,
       TRUST_PROXY_HOPS: 0,
       // Off, so that tests decide when a round runs.
@@ -78,12 +87,13 @@ export class TestApp {
     setupApp(app);
     // One shared port, so parallel requests do not each open their own server.
     await app.listen(0, '127.0.0.1');
-    return new TestApp(app, payway, outbox);
+    return new TestApp(app, payway, bakong, outbox);
   }
 
   async stop(): Promise<void> {
     await this.app.close();
     await this.payway.stop();
+    await this.bakong.stop();
     await this.db.end();
   }
 
@@ -95,6 +105,7 @@ export class TestApp {
   async clear(): Promise<void> {
     await this.app.get(BackgroundTasks).whenIdle();
     this.outbox.length = 0;
+    this.bakong.reset();
     await this.sql('TRUNCATE reconciliation_runs, reconciliation_issues, refunds, payments, wallet_entries, wallets, sessions, users, login_attempts, email_codes');
   }
 

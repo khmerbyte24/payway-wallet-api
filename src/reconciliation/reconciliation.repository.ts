@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service.js';
+import { BAKONG_KHQR } from '../payments/payment-options.js';
 import { toPayment, type Payment } from '../payments/payment.model.js';
 import { toRefund, type Refund } from '../payments/refund.model.js';
 import { toNumber } from '../database/numeric.js';
@@ -78,9 +79,14 @@ export class ReconciliationRepository {
     return rows.map(toPayment);
   }
 
+  /** Only PayWay payments: bakong_khqr payments never appear in PayWay's list. */
   async findPaidBetween(from: Date, to: Date): Promise<Payment[]> {
     const rows = await this.prisma.payments.findMany({
-      where: { status: { in: ['APPROVED', 'REFUNDED'] }, created_at: { gte: from, lte: to } },
+      where: {
+        status: { in: ['APPROVED', 'REFUNDED'] },
+        created_at: { gte: from, lte: to },
+        payment_option: { not: BAKONG_KHQR },
+      },
     });
     return rows.map(toPayment);
   }

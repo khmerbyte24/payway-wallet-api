@@ -1,8 +1,8 @@
 export const CURRENCIES = ['USD', 'KHR'] as const;
 export type Currency = (typeof CURRENCIES)[number];
 
-export const PAYMENT_OPTIONS = ['abapay_khqr', 'wechat', 'alipay'] as const;
-export type PaymentOption = (typeof PAYMENT_OPTIONS)[number];
+export const PAYWAY_PAYMENT_OPTIONS = ['abapay_khqr', 'wechat', 'alipay'] as const;
+export type PaywayPaymentOption = (typeof PAYWAY_PAYMENT_OPTIONS)[number];
 
 /** PRE-AUTH is left out because this API only creates "purchase" transactions. */
 export const PAYWAY_STATUSES = [
@@ -18,7 +18,7 @@ export interface GenerateQrRequest {
   tranId: string;
   amount: number;
   currency: Currency;
-  paymentOption: PaymentOption;
+  paymentOption: PaywayPaymentOption;
   lifetimeMinutes: number;
 }
 

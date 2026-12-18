@@ -48,8 +48,16 @@ export class PaymentsRepository {
     return count;
   }
 
-  async saveQr(tran_id: string, qr_string: string, deeplink: string | null): Promise<void> {
-    await this.prisma.payments.update({ where: { tran_id }, data: { qr_string, deeplink } });
+  async saveQr(
+    tran_id: string,
+    qr_string: string,
+    deeplink: string | null,
+    qr_md5: string | null = null,
+  ): Promise<void> {
+    await this.prisma.payments.update({
+      where: { tran_id },
+      data: { qr_string, deeplink, qr_md5 },
+    });
   }
 
   async markFailed(tran_id: string): Promise<void> {
@@ -106,8 +114,13 @@ export class PaymentsRepository {
    * Stores a result confirmed by PayWay. Returns whether the row changed.
    * A top-up is credited in the same transaction, so a payment is never
    * APPROVED without its credit, and never credited twice.
+   * bakongHash: the Bakong transfer that paid a bakong_khqr payment.
    */
-  async applyVerified(tranId: string, verified: VerifiedTransaction): Promise<boolean> {
+  async applyVerified(
+    tranId: string,
+    verified: VerifiedTransaction,
+    bakongHash: string | null = null,
+  ): Promise<boolean> {
     if (verified.status === 'PENDING') return false;
     const { status } = verified;
     const replaceable: string[] = REPLACEABLE[status];
@@ -120,6 +133,7 @@ export class PaymentsRepository {
           paid_amount = ${verified.paidAmount}::numeric,
           paid_currency = ${verified.paidCurrency},
           refunded_amount = GREATEST(refunded_amount, ${verified.refundedAmount}::numeric),
+          bakong_hash = COALESCE(${bakongHash}, bakong_hash),
           updated_at = now()
         WHERE tran_id = ${tranId} AND status = ANY(${replaceable}::text[])`;
       if (!changed) return false;

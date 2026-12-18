@@ -55,7 +55,8 @@ If the callback never arrives, a background job asks PayWay about the payment in
 
 - **Accounts:** email verification, password reset, revocable sessions, and user and admin roles
 - **Wallets:** one balance per currency (USD and KHR) with a full history
-- **Payments:** ABA KHQR, WeChat Pay and Alipay QR codes
+- **Payments:** ABA KHQR, WeChat Pay and Alipay QR codes through PayWay, and optionally KHQR paid
+  straight into your own Bakong account
 - **Refunds:** full or partial, with a record of who asked and why
 - **Reconciliation:** daily reports, an issue list, and email alerts for admins
 

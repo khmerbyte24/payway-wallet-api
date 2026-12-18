@@ -142,6 +142,40 @@ it is still checked every 4 hours for 2 days, in case PayWay settles a payment l
 PayWay only answers for 7 days. A payment still `PENDING` after that (PayWay could not answer
 for it all week) needs a manual check in the PayWay portal.
 
+## Bakong KHQR
+
+A second way to pay: `payment_option: "bakong_khqr"` on `POST /payment/qr` or a top-up. The
+money goes straight into your own Bakong account, and PayWay is not involved.
+
+**Setup.** Register at the [Bakong Open API](https://api-bakong.nbc.gov.kh/register) with the
+email of your Bakong account, then set `BAKONG_ACCOUNT_ID` (as in `name@bank`), `BAKONG_TOKEN`
+and `BAKONG_MERCHANT_NAME`. Without `BAKONG_ACCOUNT_ID` the option answers 503 and PayWay keeps
+working as before.
+
+**How a payment is confirmed.** The API makes the KHQR itself with the NBC's `bakong-khqr`
+library and stores its MD5 hash. Bakong sends no callback, so the background job and `/check`
+ask Bakong's `check_transaction_by_md5` instead. A payment becomes `APPROVED` only if the money
+went to `BAKONG_ACCOUNT_ID`, for the exact amount and currency; anything else answers 502 and
+leaves it `PENDING`, with an error in the log. Bakong's transfer hash is saved in `bakong_hash`.
+
+**What Bakong cannot do.**
+
+- Cancel a QR: `/close` answers 409. The QR stops working at `expires_at`.
+- Refund: `/refunds` answers 409. Send the money back from your banking app. For a top-up,
+  first take it out of the wallet with `/wallet/{user_uid}/spend` and a reference like
+  `BAKONG-REFUND-<tran_id>`.
+- Reconcile: the daily comparison is with PayWay only, so it skips Bakong payments. Compare
+  them with your Bakong account statement, using `bakong_hash`.
+
+**The token expires.** At startup the API logs a warning two weeks before `BAKONG_TOKEN`
+expires, and an error once it has. While Bakong refuses the token, checks answer
+502 `BAKONG_UNAVAILABLE` and Bakong payments stay `PENDING` (nothing is lost: they are approved
+once a new token is set). Renew it on the Bakong Open API site, or with `POST /v1/renew_token`
+and your registered email, then restart with the new value.
+
+Some users report that Bakong's API only answers requests from Cambodia. If every check times
+out, try the API from a server in Cambodia.
+
 ## Wallets
 
 Each user has one balance per currency, and every wallet belongs to a row in `users`.
@@ -206,6 +240,8 @@ what PayWay already refunded) and counted in `recovered`. Nothing else moves mon
 | `MISSING_AT_PAYWAY` | Paid here, but not at PayWay | Ask PayWay before the customer spends it |
 | `NOT_APPROVED` | Paid at PayWay, and could not be updated here | Call `/payment/{tran_id}/check` |
 | `LEDGER_MISMATCH` | A balance was changed without the ledger | Find who changed the database |
+
+Bakong KHQR payments are not compared: see "Bakong KHQR" above.
 
 This compares with PayWay's records. It does not check that PayWay's settlement arrived in your
 bank account: compare that with your ABA statement.

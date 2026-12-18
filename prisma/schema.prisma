@@ -88,6 +88,11 @@ model payments {
   qr_string       String?
   deeplink        String?
   approval_code   String?   @db.VarChar(50)
+  /// For bakong_khqr: MD5 of the KHQR string, which is how Bakong finds its payment.
+  qr_md5          String?   @unique(map: "uq_payments_qr_md5") @db.Char(32)
+  /// For bakong_khqr: Bakong's hash of the transaction that paid it. Unique, so that
+  /// one transfer can never confirm two payments.
+  bakong_hash     String?   @unique(map: "uq_payments_bakong_hash") @db.VarChar(100)
   paid_amount     Decimal?  @db.Decimal(14, 2)
   paid_currency   String?   @db.VarChar(3)
   refunded_amount Decimal   @default(0) @db.Decimal(14, 2)

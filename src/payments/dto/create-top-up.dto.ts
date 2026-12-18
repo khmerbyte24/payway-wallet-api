@@ -1,11 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsInt, IsNumber, Max, Min } from 'class-validator';
-import {
-  CURRENCIES,
-  PAYMENT_OPTIONS,
-  type Currency,
-  type PaymentOption,
-} from '../../payway/payway.types.js';
+import { CURRENCIES, type Currency } from '../../payway/payway.types.js';
+import { PAYMENT_OPTIONS, type PaymentOption } from '../payment-options.js';
 
 const MAX_AMOUNT = 999_999_999;
 const ONE_DAY_IN_MINUTES = 1440;
@@ -29,7 +25,8 @@ export class CreateTopUpDto {
     default: 'abapay_khqr',
     example: 'abapay_khqr',
     required: false,
-    description: 'wechat and alipay only support USD',
+    description:
+      'abapay_khqr and wechat/alipay go through PayWay; bakong_khqr is a KHQR paid straight into our Bakong account. wechat and alipay only support USD.',
   })
   @IsIn(PAYMENT_OPTIONS)
   payment_option: PaymentOption = 'abapay_khqr';

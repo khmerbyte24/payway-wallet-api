@@ -7,6 +7,7 @@ import {
   type ExceptionFilter,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { BakongUnavailableError } from '../bakong/bakong.errors.js';
 import { PaywayRejectedError, PaywayUnavailableError } from '../payway/payway.errors.js';
 import type { ErrorResponse } from './dto/error-response.dto.js';
 
@@ -49,6 +50,14 @@ export class ApiExceptionFilter implements ExceptionFilter {
         status: HttpStatus.BAD_GATEWAY,
         code: 'PAYWAY_UNAVAILABLE',
         message: 'PayWay is unavailable, please try again',
+      };
+    }
+    if (exception instanceof BakongUnavailableError) {
+      this.logger.error(exception.message, describeCause(exception.cause));
+      return {
+        status: HttpStatus.BAD_GATEWAY,
+        code: 'BAKONG_UNAVAILABLE',
+        message: 'Bakong is unavailable, please try again',
       };
     }
     this.logger.error(exception instanceof Error ? exception.stack : String(exception));

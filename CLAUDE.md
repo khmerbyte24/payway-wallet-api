@@ -19,7 +19,8 @@ npx prisma generate    # after any schema change; output in src/generated (git-i
 ## Layout
 
 - `src/payway-api.module.ts` is the root module; `main.ts` boots it, `app.setup.ts` holds the
-  HTTP setup shared with the e2e tests. `src/payway/` is the PayWay client, not the app.
+  HTTP setup shared with the e2e tests. `src/payway/` is the PayWay client, not the app;
+  `src/bakong/` is the Bakong Open API client and KHQR maker.
 - One folder per feature (`auth`, `wallets`, `payments`, `reconciliation`): module,
   controllers, service, repository, `<entity>.model.ts`, `dto/`, specs next to the code.
 - Controllers are thin. Services hold the rules and throw Nest HTTP exceptions. Repositories
@@ -53,5 +54,8 @@ npx prisma generate    # after any schema change; output in src/generated (git-i
 - A callback body is never trusted: only `tran_id` is read, then PayWay is asked.
 - Refunds are sent to PayWay exactly once; an unknown result stays `PROCESSING` until PayWay's
   refunded total decides it. Do not add retries.
+- `bakong_khqr` payments skip PayWay: `src/bakong/` makes the KHQR locally and asks Bakong by
+  MD5 (`payments.qr_md5`). Bakong has no callback, cancel, refund or transaction list, so those
+  paths answer 409 or skip it. Branch on `isPaywayOption()`, never on a list of PayWay options.
 - `wallet_entries` rejects UPDATE and DELETE; balances change only through
   `WalletsRepository.record`.

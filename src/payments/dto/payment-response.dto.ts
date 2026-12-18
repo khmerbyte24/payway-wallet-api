@@ -1,10 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
-import {
-  CURRENCIES,
-  PAYMENT_OPTIONS,
-  type Currency,
-  type PaymentOption,
-} from '../../payway/payway.types.js';
+import { CURRENCIES, type Currency } from '../../payway/payway.types.js';
+import { PAYMENT_OPTIONS, type PaymentOption } from '../payment-options.js';
 import { PAYMENT_STATUSES, type Payment, type PaymentStatus } from '../payment.model.js';
 import type { CreatedPayment } from '../payments.service.js';
 
@@ -58,6 +54,14 @@ export class PaymentDto {
   @ApiProperty({ type: String, nullable: true, example: '753786' })
   approval_code!: string | null;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'For bakong_khqr: the Bakong transaction that paid it',
+  })
+  bakong_hash!: string | null;
+
   @ApiProperty({ type: Number, nullable: true, example: 1.5 })
   paid_amount!: number | null;
 
@@ -77,7 +81,7 @@ export class PaymentDto {
   updated_at!: Date;
 
   static from(payment: Payment): PaymentDto {
-    const { last_checked_at: _internal, ...visible } = payment;
+    const { last_checked_at: _checked, qr_md5: _md5, ...visible } = payment;
     return visible;
   }
 }

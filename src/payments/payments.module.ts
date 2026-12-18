@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
+import { BakongModule } from '../bakong/bakong.module.js';
 import { PaywayModule } from '../payway/payway.module.js';
 import { WalletsModule } from '../wallets/wallets.module.js';
+import { BakongPayments } from './bakong-payments.js';
 import { MyPaymentsController } from './my-payments.controller.js';
 import { PaymentsController } from './payments.controller.js';
 import { PaymentsRepository } from './payments.repository.js';
@@ -13,7 +15,7 @@ import { TopUpsController } from './top-ups.controller.js';
 import { PaywayCallbackController } from './payway-callback.controller.js';
 
 @Module({
-  imports: [PaywayModule, WalletsModule],
+  imports: [PaywayModule, BakongModule, WalletsModule],
   controllers: [
     PaymentsController,
     RefundsController,
@@ -23,6 +25,7 @@ import { PaywayCallbackController } from './payway-callback.controller.js';
   ],
   providers: [
     PaymentsService,
+    BakongPayments,
     PaymentsRepository,
     RefundsService,
     RefundsRepository,

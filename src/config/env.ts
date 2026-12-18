@@ -65,6 +65,35 @@ export class Env {
   @Min(1)
   PAYWAY_TIMEOUT_MS: number = 15_000;
 
+  @IsUrl({ require_tld: false, require_protocol: true, protocols: ['http', 'https'] })
+  BAKONG_BASE_URL: string = 'https://api-bakong.nbc.gov.kh';
+
+  /** The Bakong account that receives KHQR payments, such as shop@aclb. Empty turns Bakong off. */
+  @ValidateIf((env: Env) => env.BAKONG_ACCOUNT_ID !== '')
+  @Matches(/^[^@\s]+@[^@\s]+$/, { message: 'BAKONG_ACCOUNT_ID must look like name@bank' })
+  @MaxLength(32)
+  BAKONG_ACCOUNT_ID: string = '';
+
+  /** Token from api-bakong.nbc.gov.kh. It expires, so renew it before then. */
+  @ValidateIf((env: Env) => env.BAKONG_ACCOUNT_ID !== '')
+  @IsNotEmpty({ message: 'BAKONG_TOKEN is required when BAKONG_ACCOUNT_ID is set' })
+  BAKONG_TOKEN: string = '';
+
+  /** Shown to the payer in their banking app. KHQR allows 25 characters. */
+  @ValidateIf((env: Env) => env.BAKONG_ACCOUNT_ID !== '')
+  @IsNotEmpty({ message: 'BAKONG_MERCHANT_NAME is required when BAKONG_ACCOUNT_ID is set' })
+  @MaxLength(25)
+  BAKONG_MERCHANT_NAME: string = '';
+
+  @IsNotEmpty()
+  @MaxLength(15)
+  BAKONG_MERCHANT_CITY: string = 'Phnom Penh';
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  BAKONG_TIMEOUT_MS: number = 15_000;
+
   @Type(() => Number)
   @IsInt()
   @Min(1)

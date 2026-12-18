@@ -13,6 +13,7 @@ import { PaywayClient } from '../payway/payway.client.js';
 import { PaywayRejectedError } from '../payway/payway.errors.js';
 import type { VerifiedTransaction } from '../payway/payway.types.js';
 import type { CreateRefundDto } from './dto/refund.dto.js';
+import { BAKONG_KHQR } from './payment-options.js';
 import type { Payment } from './payment.model.js';
 import { findAmountProblem } from './payment-rules.js';
 import { PaymentsService } from './payments.service.js';
@@ -60,10 +61,16 @@ export class RefundsService {
     dto: CreateRefundDto,
     requesterUid: string | null,
   ): Promise<Refund> {
+    const payment = await this.payments.get(tranId);
+    if (payment.payment_option === BAKONG_KHQR) {
+      throw new ConflictException(
+        'Bakong has no refund API. Send the money back from your banking app; for a top-up, ' +
+          'first take it out of the wallet with /spend',
+      );
+    }
     if (!this.payway.canRefund) {
       throw new ServiceUnavailableException('Refunds are off: PAYWAY_RSA_PUBLIC_KEY is not set');
     }
-    const payment = await this.payments.get(tranId);
     const problem = findAmountProblem(dto.amount, payment.currency, payment.payment_option);
     if (problem) throw new BadRequestException(problem);
 

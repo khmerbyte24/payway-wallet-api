@@ -1,6 +1,7 @@
 import { toNumber, toNumberOrNull } from '../database/numeric.js';
 import type { payments } from '../generated/prisma/client.js';
-import type { Currency, PaymentOption } from '../payway/payway.types.js';
+import type { Currency } from '../payway/payway.types.js';
+import type { PaymentOption } from './payment-options.js';
 
 /**
  * FAILED: PayWay never gave us a QR, so the customer had nothing to pay.
@@ -29,6 +30,10 @@ export interface Payment {
   qr_string: string | null;
   deeplink: string | null;
   approval_code: string | null;
+  /** For bakong_khqr: MD5 of the KHQR string, which is how Bakong finds its payment. */
+  qr_md5: string | null;
+  /** For bakong_khqr: Bakong's hash of the transaction that paid it. */
+  bakong_hash: string | null;
   paid_amount: number | null;
   paid_currency: string | null;
   refunded_amount: number;
