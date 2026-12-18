@@ -3,17 +3,17 @@ import {
   ApiBadRequestResponse,
   ApiBody,
   ApiNotFoundResponse,
-  ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
 import { Access } from '../auth/access.decorator.js';
-import { ErrorResponse } from '../common/error-response.dto.js';
+import { ApiResponseOf, ResponseDto } from '../common/dto/default-response.dto.js';
+import { ErrorResponse } from '../common/dto/error-response.dto.js';
 import { PaymentsService } from './payments.service.js';
 
 const MAX_TRAN_ID_LENGTH = 20;
 
-@ApiTags('payway')
+@ApiTags('PAYWAY')
 @Controller('payway')
 export class PaywayCallbackController {
   constructor(private readonly payments: PaymentsService) {}
@@ -40,12 +40,12 @@ export class PaywayCallbackController {
       },
     },
   })
-  @ApiOkResponse({ schema: { example: { success: true } } })
+  @ApiResponseOf(null)
   @ApiBadRequestResponse({ type: ErrorResponse })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  async callback(@Body() body: Record<string, unknown>): Promise<{ success: true }> {
+  async callback(@Body() body: Record<string, unknown>): Promise<ResponseDto> {
     await this.payments.refresh(readTranId(body));
-    return { success: true };
+    return new ResponseDto();
   }
 }
 

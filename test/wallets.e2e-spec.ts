@@ -2,47 +2,47 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TestApp } from './test-app.js';
 
 let testApp: TestApp;
-let userIds: Record<string, string>;
+let userUids: Record<string, string>;
 
 beforeAll(async () => {
   testApp = await TestApp.start();
 });
 beforeEach(async () => {
   await testApp.clear();
-  userIds = {
+  userUids = {
     'user-1': await testApp.createUser('user-1@shop.test'),
     'user-2': await testApp.createUser('user-2@shop.test'),
   };
 });
 afterAll(() => testApp?.stop());
 
-const startTopUp = async (userId: string, amount: number, currency = 'USD'): Promise<string> => {
+const startTopUp = async (userUid: string, amount: number, currency = 'USD'): Promise<string> => {
   const response = await testApp
-    .post(`/wallets/${userIds[userId]}/topups`, { amount, currency })
+    .post(`/wallet/${userUids[userUid]}/top-ups`, { amount, currency })
     .expect(201);
-  return response.body.data.tranId as string;
+  return response.body.data.tran_id as string;
 };
 
-const topUp = async (userId: string, amount: number, currency = 'USD'): Promise<string> => {
-  const tranId = await startTopUp(userId, amount, currency);
+const topUp = async (userUid: string, amount: number, currency = 'USD'): Promise<string> => {
+  const tranId = await startTopUp(userUid, amount, currency);
   testApp.payway.setStatus(tranId, 'APPROVED');
   await testApp.callback({ tran_id: tranId }).expect(200);
   return tranId;
 };
 
-const spend = (userId: string, amount: number, reference: string, currency = 'USD') =>
-  testApp.post(`/wallets/${userIds[userId]}/spend`, { amount, currency, reference });
+const spend = (userUid: string, amount: number, reference: string, currency = 'USD') =>
+  testApp.post(`/wallet/${userUids[userUid]}/spend`, { amount, currency, reference });
 
-const balances = async (userId: string): Promise<Record<string, number>> => {
-  const { body } = await testApp.get(`/wallets/${userIds[userId]}`).expect(200);
+const balances = async (userUid: string): Promise<Record<string, number>> => {
+  const { body } = await testApp.get(`/wallet/${userUids[userUid]}`).expect(200);
   const wallets = body.data as { currency: string; balance: number }[];
   return Object.fromEntries(wallets.map((wallet) => [wallet.currency, wallet.balance]));
 };
 
 const expectLedgerMatchesBalances = async (): Promise<void> => {
   const wrong = await testApp.sql(`
-    SELECT w.id FROM wallets w LEFT JOIN wallet_entries e ON e.wallet_id = w.id
-    GROUP BY w.id HAVING w.balance <> COALESCE(SUM(e.amount), 0)
+    SELECT w.uid FROM wallets w LEFT JOIN wallet_entries e ON e.wallet_uid = w.uid
+    GROUP BY w.uid HAVING w.balance <> COALESCE(SUM(e.amount), 0)
   `);
   expect(wrong).toEqual([]);
 };
@@ -58,9 +58,9 @@ describe('topping up', () => {
     const tranId = await topUp('user-1', 10);
 
     expect(await balances('user-1')).toEqual({ USD: 10 });
-    const { body } = await testApp.get(`/wallets/${userIds['user-1']}/entries?currency=USD`).expect(200);
+    const { body } = await testApp.get(`/wallet/${userUids['user-1']}/entries?currency=USD`).expect(200);
     expect(body.data).toEqual([
-      expect.objectContaining({ type: 'TOPUP', amount: 10, balanceAfter: 10, reference: tranId }),
+      expect.objectContaining({ type: 'TOPUP', amount: 10, balance_after: 10, reference: tranId }),
     ]);
   });
 
@@ -72,7 +72,7 @@ describe('topping up', () => {
       Array.from({ length: 10 }, (_, i) =>
         i % 2 === 0
           ? testApp.callback({ tran_id: tranId }).expect(200)
-          : testApp.post(`/payments/${tranId}/check`).expect(200),
+          : testApp.post(`/payment/${tranId}/check`).expect(200),
       ),
     );
 
@@ -98,11 +98,11 @@ describe('topping up', () => {
     } finally {
       await testApp.sql('ALTER TABLE wallets DROP CONSTRAINT break_credit');
     }
-    const { body } = await testApp.get(`/payments/${tranId}`);
+    const { body } = await testApp.get(`/payment/${tranId}`);
     expect(body.data.status).toBe('PENDING');
     expect(await balances('user-1')).toEqual({ USD: 0 });
 
-    await testApp.post(`/payments/${tranId}/check`).expect(200);
+    await testApp.post(`/payment/${tranId}/check`).expect(200);
     expect(await balances('user-1')).toEqual({ USD: 10 });
   });
 
@@ -116,21 +116,21 @@ describe('topping up', () => {
 
   it('does not touch wallets for ordinary order payments', async () => {
     const { body } = await testApp
-      .post('/payments/qr', { orderId: 'ORDER-1', amount: 1, currency: 'USD' })
+      .post('/payment/qr', { order_id: 'ORDER-1', amount: 1, currency: 'USD' })
       .expect(201);
-    testApp.payway.setStatus(body.data.tranId, 'APPROVED');
-    await testApp.callback({ tran_id: body.data.tranId }).expect(200);
+    testApp.payway.setStatus(body.data.tran_id, 'APPROVED');
+    await testApp.callback({ tran_id: body.data.tran_id }).expect(200);
     expect(await testApp.sql('SELECT 1 FROM wallet_entries')).toEqual([]);
   });
 
   it('refuses invalid amounts and user IDs', async () => {
-    await testApp.post(`/wallets/${userIds['user-1']}/topups`, { amount: 0, currency: 'USD' }).expect(400);
-    await testApp.post('/wallets/not-a-uuid/topups', { amount: 1, currency: 'USD' }).expect(400);
+    await testApp.post(`/wallet/${userUids['user-1']}/top-ups`, { amount: 0, currency: 'USD' }).expect(400);
+    await testApp.post('/wallet/not-a-uuid/top-ups', { amount: 1, currency: 'USD' }).expect(400);
   });
 
   it('answers 404 for a user who does not exist, and creates no payment', async () => {
     const unknown = '00000000-0000-4000-8000-000000000000';
-    await testApp.post(`/wallets/${unknown}/topups`, { amount: 1, currency: 'USD' }).expect(404);
+    await testApp.post(`/wallet/${unknown}/top-ups`, { amount: 1, currency: 'USD' }).expect(404);
     expect(await testApp.sql('SELECT 1 FROM payments')).toEqual([]);
   });
 });
@@ -139,7 +139,7 @@ describe('spending', () => {
   it('takes the amount from the wallet', async () => {
     await topUp('user-1', 10);
     const response = await spend('user-1', 2.35, 'BUY-1').expect(200);
-    expect(response.body.data).toMatchObject({ type: 'SPEND', amount: -2.35, balanceAfter: 7.65 });
+    expect(response.body.data).toMatchObject({ type: 'SPEND', amount: -2.35, balance_after: 7.65 });
     expect(await balances('user-1')).toEqual({ USD: 7.65 });
   });
 
@@ -206,11 +206,11 @@ describe('the ledger', () => {
     await spend('user-1', 1, 'BUY-1').expect(200);
     await spend('user-1', 2, 'BUY-2').expect(200);
 
-    const first = await testApp.get(`/wallets/${userIds['user-1']}/entries?currency=USD&limit=2`).expect(200);
+    const first = await testApp.get(`/wallet/${userUids['user-1']}/entries?currency=USD&limit=2`).expect(200);
     expect(first.body.data.map((e: { amount: number }) => e.amount)).toEqual([-2, -1]);
     const lastId = first.body.data[1].id as string;
     const second = await testApp
-      .get(`/wallets/${userIds['user-1']}/entries?currency=USD&limit=2&before=${lastId}`)
+      .get(`/wallet/${userUids['user-1']}/entries?currency=USD&limit=2&before=${lastId}`)
       .expect(200);
     expect(second.body.data.map((e: { amount: number }) => e.amount)).toEqual([10]);
   });

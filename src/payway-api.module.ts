@@ -30,4 +30,4 @@ const ONE_MINUTE_MS = 60_000;
     { provide: APP_FILTER, useClass: ApiExceptionFilter },
   ],
 })
-export class AppModule {}
+export class PaywayApiModule {}

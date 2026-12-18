@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, LessThan, type EntityManager } from 'typeorm';
 import { addMoney } from '../common/money.js';
 import { isForeignKeyViolation } from '../database/postgres-errors.js';
+import { PrismaService, type Db } from '../database/prisma.service.js';
 import type { Currency } from '../payway/payway.types.js';
-import { WalletEntry, type EntryType } from './wallet-entry.entity.js';
-import { Wallet } from './wallet.entity.js';
+import { toWalletEntry, type EntryType, type WalletEntry } from './wallet-entry.model.js';
+import { toWallet, type Wallet } from './wallet.model.js';
 
 export type SpendResult =
   | { outcome: 'spent' | 'already-spent'; entry: WalletEntry }
@@ -12,50 +12,50 @@ export type SpendResult =
 
 export type HoldResult = 'held' | 'not-credited' | 'insufficient-balance';
 
-type RefundRef = { id: string; amount: number };
+type RefundRef = { uid: string; amount: number };
 
 @Injectable()
 export class WalletsRepository {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /** Returns null when the user does not exist. */
-  async findOrCreate(userId: string, currency: Currency): Promise<Wallet | null> {
+  async findOrCreate(user_uid: string, currency: Currency): Promise<Wallet | null> {
     try {
-      await this.dataSource
-        .createQueryBuilder()
-        .insert()
-        .into(Wallet)
-        .values({ userId, currency })
-        .orIgnore()
-        .execute();
+      await this.prisma.wallets.createMany({ data: [{ user_uid, currency }], skipDuplicates: true });
     } catch (error) {
       if (isForeignKeyViolation(error)) return null;
       throw error;
     }
-    return this.dataSource.manager.findOneByOrFail(Wallet, { userId, currency });
+    return toWallet(
+      await this.prisma.wallets.findUniqueOrThrow({
+        where: { user_uid_currency: { user_uid, currency } },
+      }),
+    );
   }
 
-  isOwnedBy(walletId: string, userId: string): Promise<boolean> {
-    return this.dataSource.manager.existsBy(Wallet, { id: walletId, userId });
+  async isOwnedBy(walletUid: string, user_uid: string): Promise<boolean> {
+    return (await this.prisma.wallets.count({ where: { uid: walletUid, user_uid } })) > 0;
   }
 
-  findByUser(userId: string): Promise<Wallet[]> {
-    return this.dataSource.manager.find(Wallet, { where: { userId }, order: { currency: 'ASC' } });
+  async findByUser(user_uid: string): Promise<Wallet[]> {
+    const rows = await this.prisma.wallets.findMany({
+      where: { user_uid },
+      orderBy: { currency: 'asc' },
+    });
+    return rows.map(toWallet);
   }
 
   /** Runs in the caller's transaction, next to the change that earned the credit. */
-  async creditTopUp(
-    manager: EntityManager,
-    walletId: string,
-    amount: number,
-    tranId: string,
-  ): Promise<void> {
-    const wallet = await lockWallet(manager, walletId);
-    await this.record(manager, wallet, 'TOPUP', amount, tranId);
+  async creditTopUp(db: Db, walletUid: string, amount: number, tranId: string): Promise<void> {
+    const wallet = await lockWallet(db, walletUid);
+    await this.record(db, wallet, 'TOPUP', amount, tranId);
   }
 
-  hasTopUp(manager: EntityManager, walletId: string, tranId: string): Promise<boolean> {
-    return manager.existsBy(WalletEntry, { walletId, type: 'TOPUP', reference: tranId });
+  async hasTopUp(db: Db, walletUid: string, tranId: string): Promise<boolean> {
+    const entries = await db.wallet_entries.count({
+      where: { wallet_uid: walletUid, type: 'TOPUP', reference: tranId },
+    });
+    return entries > 0;
   }
 
   /**
@@ -63,83 +63,87 @@ export class WalletsRepository {
    * customer cannot spend it in the meantime. Runs in the caller's transaction.
    */
   async holdRefund(
-    manager: EntityManager,
-    walletId: string,
-    refund: RefundRef & { tranId: string },
+    db: Db,
+    walletUid: string,
+    refund: RefundRef & { tran_id: string },
   ): Promise<HoldResult> {
-    const wallet = await lockWallet(manager, walletId);
-    const isCredited = await this.hasTopUp(manager, walletId, refund.tranId);
+    const wallet = await lockWallet(db, walletUid);
+    const isCredited = await this.hasTopUp(db, walletUid, refund.tran_id);
     if (!isCredited) return 'not-credited';
     if (wallet.balance < refund.amount) return 'insufficient-balance';
-    await this.record(manager, wallet, 'REFUND', -refund.amount, refund.id);
+    await this.record(db, wallet, 'REFUND', -refund.amount, refund.uid);
     return 'held';
   }
 
   /** Undoes holdRefund. */
-  async releaseRefund(manager: EntityManager, walletId: string, refund: RefundRef): Promise<void> {
-    const wallet = await lockWallet(manager, walletId);
-    await this.record(manager, wallet, 'REVERSAL', refund.amount, refund.id);
+  async releaseRefund(db: Db, walletUid: string, refund: RefundRef): Promise<void> {
+    const wallet = await lockWallet(db, walletUid);
+    await this.record(db, wallet, 'REVERSAL', refund.amount, refund.uid);
   }
 
   /** The row lock makes purchases on one wallet wait for each other. */
   spend(
-    userId: string,
+    userUid: string,
     currency: Currency,
     amount: number,
     reference: string,
   ): Promise<SpendResult> {
-    return this.dataSource.transaction(async (manager): Promise<SpendResult> => {
-      const wallet = await manager.findOne(Wallet, {
-        where: { userId, currency },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!wallet) return { outcome: 'no-wallet' };
+    return this.prisma.$transaction(async (tx): Promise<SpendResult> => {
+      const [locked] = await tx.$queryRaw<{ uid: string }[]>`
+        SELECT uid::text FROM wallets
+        WHERE user_uid = ${userUid}::uuid AND currency = ${currency} FOR UPDATE`;
+      if (!locked) return { outcome: 'no-wallet' };
+      const wallet = toWallet(await tx.wallets.findUniqueOrThrow({ where: { uid: locked.uid } }));
 
-      const previous = await manager.findOneBy(WalletEntry, {
-        walletId: wallet.id,
-        type: 'SPEND',
-        reference,
+      const previous = await tx.wallet_entries.findUnique({
+        where: { wallet_uid_type_reference: { wallet_uid: wallet.uid, type: 'SPEND', reference } },
       });
-      if (previous) return { outcome: 'already-spent', entry: previous };
+      if (previous) return { outcome: 'already-spent', entry: toWalletEntry(previous) };
       if (wallet.balance < amount) return { outcome: 'insufficient-balance' };
 
-      const entry = await this.record(manager, wallet, 'SPEND', -amount, reference);
+      const entry = await this.record(tx, wallet, 'SPEND', -amount, reference);
       return { outcome: 'spent', entry };
     });
   }
 
   async findEntries(
-    userId: string,
+    user_uid: string,
     currency: Currency,
     limit: number,
     beforeId?: string,
   ): Promise<WalletEntry[]> {
-    const { manager } = this.dataSource;
-    const wallet = await manager.findOneBy(Wallet, { userId, currency });
+    const wallet = await this.prisma.wallets.findUnique({
+      where: { user_uid_currency: { user_uid, currency } },
+    });
     if (!wallet) return [];
-    return manager.find(WalletEntry, {
-      where: { walletId: wallet.id, ...(beforeId && { id: LessThan(beforeId) }) },
-      order: { id: 'DESC' },
+    const rows = await this.prisma.wallet_entries.findMany({
+      where: { wallet_uid: wallet.uid, ...(beforeId && { id: { lt: BigInt(beforeId) } }) },
+      orderBy: { id: 'desc' },
       take: limit,
     });
+    return rows.map(toWalletEntry);
   }
 
   /** The only place a balance changes. The wallet row must already be locked. */
   private async record(
-    manager: EntityManager,
+    db: Db,
     wallet: Wallet,
     type: EntryType,
     amount: number,
     reference: string,
   ): Promise<WalletEntry> {
-    const balanceAfter = addMoney(wallet.balance, amount);
-    await manager.update(Wallet, { id: wallet.id }, { balance: balanceAfter });
-    return manager.save(
-      manager.create(WalletEntry, { walletId: wallet.id, type, amount, balanceAfter, reference }),
+    const balance_after = addMoney(wallet.balance, amount);
+    await db.wallets.update({ where: { uid: wallet.uid }, data: { balance: balance_after } });
+    return toWalletEntry(
+      await db.wallet_entries.create({
+        data: { wallet_uid: wallet.uid, type, amount, balance_after, reference },
+      }),
     );
   }
 }
 
-function lockWallet(manager: EntityManager, id: string): Promise<Wallet> {
-  return manager.findOneOrFail(Wallet, { where: { id }, lock: { mode: 'pessimistic_write' } });
+/** Locks the wallet row until the transaction ends, then reads it. */
+async function lockWallet(db: Db, uid: string): Promise<Wallet> {
+  await db.$queryRaw`SELECT 1 FROM wallets WHERE uid = ${uid}::uuid FOR UPDATE`;
+  return toWallet(await db.wallets.findUniqueOrThrow({ where: { uid } }));
 }

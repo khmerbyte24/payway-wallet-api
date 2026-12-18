@@ -14,7 +14,7 @@ const createService = () =>
   );
 const mail = { to: 'dara@shop.test', subject: 'Hello', text: 'Body' };
 
-describe('MailService', () => {
+describe('MailService.send', () => {
   it('sends from the configured address through the configured server', () => {
     sendMail.mockResolvedValueOnce(undefined);
     createService().send(mail);

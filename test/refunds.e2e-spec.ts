@@ -3,7 +3,7 @@ import { PendingPaymentsJob } from '../src/payments/pending-payments.job.js';
 import { TestApp } from './test-app.js';
 
 let testApp: TestApp;
-let userId: string;
+let userUid: string;
 
 beforeAll(async () => {
   testApp = await TestApp.start();
@@ -11,7 +11,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await testApp.clear();
   testApp.payway.refundRequests = [];
-  userId = await testApp.createUser('dara@shop.test');
+  userUid = await testApp.createUser('dara@shop.test');
 });
 afterAll(() => testApp?.stop());
 
@@ -22,29 +22,29 @@ const pay = async (tranId: string): Promise<string> => {
 };
 const topUp = async (amount: number): Promise<string> => {
   const { body } = await testApp
-    .post(`/wallets/${userId}/topups`, { amount, currency: 'USD' })
+    .post(`/wallet/${userUid}/top-ups`, { amount, currency: 'USD' })
     .expect(201);
-  return pay(body.data.tranId as string);
+  return pay(body.data.tran_id as string);
 };
 const order = async (amount: number): Promise<string> => {
   const { body } = await testApp
-    .post('/payments/qr', { orderId: 'ORDER-1', amount, currency: 'USD' })
+    .post('/payment/qr', { order_id: 'ORDER-1', amount, currency: 'USD' })
     .expect(201);
-  return pay(body.data.tranId as string);
+  return pay(body.data.tran_id as string);
 };
 const refund = (tranId: string, amount: number, reference = 'R-1') =>
-  testApp.post(`/payments/${tranId}/refunds`, { amount, reference });
+  testApp.post(`/payment/${tranId}/refunds`, { amount, reference });
 const spend = (amount: number, reference = 'P-1') =>
-  testApp.post(`/wallets/${userId}/spend`, { amount, currency: 'USD', reference });
+  testApp.post(`/wallet/${userUid}/spend`, { amount, currency: 'USD', reference });
 
 const balance = async (): Promise<number> => {
-  const { body } = await testApp.get(`/wallets/${userId}`).expect(200);
+  const { body } = await testApp.get(`/wallet/${userUid}`).expect(200);
   return body.data[0].balance as number;
 };
 const payment = async (tranId: string) =>
-  (await testApp.get(`/payments/${tranId}`).expect(200)).body.data;
+  (await testApp.get(`/payment/${tranId}`).expect(200)).body.data;
 const refunds = async (tranId: string) =>
-  (await testApp.get(`/payments/${tranId}/refunds`).expect(200)).body.data as {
+  (await testApp.get(`/payment/${tranId}/refunds`).expect(200)).body.data as {
     status: string;
     amount: number;
   }[];
@@ -67,10 +67,10 @@ describe('refunding a top-up', () => {
 
     const { body } = await refund(tranId, 4).expect(201);
 
-    expect(body.data).toMatchObject({ tranId, amount: 4, status: 'SUCCEEDED', reference: 'R-1' });
+    expect(body.data).toMatchObject({ tran_id: tranId, amount: 4, status: 'SUCCEEDED', reference: 'R-1' });
     expect(await balance()).toBe(6);
     expect(await entryTypes()).toEqual(['TOPUP', 'REFUND']);
-    expect(await payment(tranId)).toMatchObject({ status: 'REFUNDED', refundedAmount: 4 });
+    expect(await payment(tranId)).toMatchObject({ status: 'REFUNDED', refunded_amount: 4 });
     expect(testApp.payway.transactions.get(tranId)!.refunded).toBe(4);
   });
 
@@ -105,8 +105,8 @@ describe('refunding a top-up', () => {
 
     expect(body.data).toMatchObject({
       status: 'FAILED',
-      failureCode: code,
-      failureMessage: 'Not possible',
+      failure_code: code,
+      failure_message: 'Not possible',
     });
     expect(await balance()).toBe(10);
     expect(await entryTypes()).toEqual(['TOPUP', 'REFUND', 'REVERSAL']);
@@ -118,9 +118,9 @@ describe('refunding a top-up', () => {
   it('credits what is left of a missed top-up that was partly refunded in the portal', async () => {
     await topUp(10);
     const { body } = await testApp
-      .post(`/wallets/${userId}/topups`, { amount: 5, currency: 'USD' })
+      .post(`/wallet/${userUid}/top-ups`, { amount: 5, currency: 'USD' })
       .expect(201);
-    const tranId = body.data.tranId as string;
+    const tranId = body.data.tran_id as string;
     testApp.payway.refundOutside(tranId, 1);
     await testApp.callback({ tran_id: tranId }).expect(200);
 
@@ -137,7 +137,7 @@ describe('repeating a refund', () => {
     const tranId = await topUp(10);
     const results = await Promise.all(Array.from({ length: 5 }, () => refund(tranId, 4)));
     expect(results.every(({ status }) => status === 201)).toBe(true);
-    expect(new Set(results.map(({ body }) => body.data.id)).size).toBe(1);
+    expect(new Set(results.map(({ body }) => body.data.uid)).size).toBe(1);
     expect(testApp.payway.refundRequests).toEqual([4]);
     expect(await balance()).toBe(6);
   });
@@ -154,7 +154,7 @@ describe('repeating a refund', () => {
     await refund(tranId, 5.99, 'R-2').expect(201);
     await refund(tranId, 0.02, 'R-3').expect(409);
     await refund(tranId, 0.01, 'R-4').expect(201);
-    expect(await payment(tranId)).toMatchObject({ refundedAmount: 10 });
+    expect(await payment(tranId)).toMatchObject({ refunded_amount: 10 });
     expect((await refunds(tranId)).map(({ amount }) => amount)).toEqual([4, 5.99, 0.01]);
   });
 
@@ -188,7 +188,7 @@ describe('when PayWay does not answer', () => {
     await runJobAfter(0.1);
 
     expect(await refunds(tranId)).toMatchObject([{ status: 'SUCCEEDED' }]);
-    expect(await payment(tranId)).toMatchObject({ status: 'REFUNDED', refundedAmount: 4 });
+    expect(await payment(tranId)).toMatchObject({ status: 'REFUNDED', refunded_amount: 4 });
     expect(await balance()).toBe(6);
   });
 
@@ -229,9 +229,9 @@ describe('when PayWay does not answer', () => {
 describe('rules', () => {
   it('refuses unpaid, unknown and old payments', async () => {
     const { body } = await testApp
-      .post('/payments/qr', { orderId: 'ORDER-1', amount: 5, currency: 'USD' })
+      .post('/payment/qr', { order_id: 'ORDER-1', amount: 5, currency: 'USD' })
       .expect(201);
-    await refund(body.data.tranId as string, 1).expect(409);
+    await refund(body.data.tran_id as string, 1).expect(409);
     await refund('UNKNOWN', 1).expect(404);
 
     const tranId = await order(5);
@@ -251,17 +251,17 @@ describe('rules', () => {
     const user = await testApp.signIn('user@shop.test');
     const admin = await testApp.signIn('admin@shop.test', 'ADMIN');
     const body = { amount: 1, reference: 'R-1', reason: 'Wrong item' };
-    await user.post(`/payments/${tranId}/refunds`, body).expect(403);
-    await user.get(`/payments/${tranId}/refunds`).expect(403);
-    const response = await admin.post(`/payments/${tranId}/refunds`, body).expect(201);
-    expect(response.body.data).toMatchObject({ requestedBy: admin.userId, reason: 'Wrong item' });
+    await user.post(`/payment/${tranId}/refunds`, body).expect(403);
+    await user.get(`/payment/${tranId}/refunds`).expect(403);
+    const response = await admin.post(`/payment/${tranId}/refunds`, body).expect(201);
+    expect(response.body.data).toMatchObject({ requester_uid: admin.userUid, reason: 'Wrong item' });
   });
 
   it('answers 503 until the RSA key is set', async () => {
     const tranId = await order(5);
     const unset = await TestApp.start({ PAYWAY_RSA_PUBLIC_KEY: '' });
     try {
-      const response = await unset.post(`/payments/${tranId}/refunds`, {
+      const response = await unset.post(`/payment/${tranId}/refunds`, {
         amount: 1,
         reference: 'R-1',
       });

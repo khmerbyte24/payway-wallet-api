@@ -21,24 +21,36 @@ Web and mobile apps log users in and send the token. Never put the `x-api-key` i
 | POST | `/api/v1/auth/reset-password` | Anyone | Set a new password with the code |
 | POST | `/api/v1/auth/logout` | User | Make the token stop working |
 | GET | `/api/v1/auth/me` | User | My account |
-| POST | `/api/v1/me/topups` | User | Create a QR that tops up my wallet |
-| GET | `/api/v1/me/payments/:tranId` | User | See whether my top-up was paid |
+| POST | `/api/v1/me/top-ups` | User | Create a QR that tops up my wallet |
+| GET | `/api/v1/me/payments/:tran_id` | User | See whether my top-up was paid |
 | GET | `/api/v1/me/wallets` | User | My balances |
 | GET | `/api/v1/me/wallets/entries` | User | My wallet history |
-| GET | `/api/v1/wallets/:userId` | Admin, server | A user's balances |
-| GET | `/api/v1/wallets/:userId/entries` | Admin, server | A user's wallet history |
-| GET | `/api/v1/payments/:tranId` | Admin, server | Read any payment |
-| POST | `/api/v1/payments/:tranId/check` | Admin, server | Update the status from PayWay |
-| POST | `/api/v1/payments/:tranId/close` | Server | Cancel a pending payment |
-| POST | `/api/v1/payments/:tranId/refunds` | Admin | Refund all or part of a payment |
-| GET | `/api/v1/payments/:tranId/refunds` | Admin | List the refunds of a payment |
+| GET | `/api/v1/wallet/:user_uid` | Admin, server | A user's balances |
+| GET | `/api/v1/wallet/:user_uid/entries` | Admin, server | A user's wallet history |
+| GET | `/api/v1/payment/:tran_id` | Admin, server | Read any payment |
+| POST | `/api/v1/payment/:tran_id/check` | Admin, server | Update the status from PayWay |
+| POST | `/api/v1/payment/:tran_id/close` | Server | Cancel a pending payment |
+| POST | `/api/v1/payment/:tran_id/refunds` | Admin | Refund all or part of a payment |
+| GET | `/api/v1/payment/:tran_id/refunds` | Admin | List the refunds of a payment |
 | GET, POST | `/api/v1/reconciliation/runs` | Admin | Read the daily reports, or repeat the latest |
 | GET | `/api/v1/reconciliation/issues` | Admin | List differences with PayWay |
-| POST | `/api/v1/reconciliation/issues/:id/resolve` | Admin | Close a difference with a note |
-| POST | `/api/v1/payments/qr` | Server | Create a payment without a wallet |
-| POST | `/api/v1/wallets/:userId/topups` | Server | Create a top-up QR for a user |
-| POST | `/api/v1/wallets/:userId/spend` | Server | Pay from a user's wallet |
+| POST | `/api/v1/reconciliation/issues/:uid/resolve` | Admin | Close a difference with a note |
+| POST | `/api/v1/payment/qr` | Server | Create a payment without a wallet |
+| POST | `/api/v1/wallet/:user_uid/top-ups` | Server | Create a top-up QR for a user |
+| POST | `/api/v1/wallet/:user_uid/spend` | Server | Pay from a user's wallet |
 | POST | `/api/v1/payway/callback` | PayWay | Called after a payment |
+
+### Requests and responses
+
+Field names are snake_case in both directions (`order_id`, `payment_option`, `wallet_uid`),
+the same as the database columns. Records are identified by a `uid` (UUIDv7); a payment by
+PayWay's `tran_id`.
+
+Every success answers `{ "isSuccess": true, "data": ..., "message": ... }`; `data` is missing
+when there is nothing to return. Every failure answers
+`{ "statusCode": 409, "error": "CONFLICT", "message": "..." }`. Branch on `error`, which is a
+stable code such as `EMAIL_NOT_VERIFIED`, `PAYWAY_UNAVAILABLE` or `PAYWAY_<code>`, and show
+`message` to people.
 
 ### Signing up
 
@@ -54,6 +66,47 @@ Each kind of code (sign-up, password reset) is sent at most once a minute and 10
 per user. In development every email lands in a local inbox at http://localhost:3202 and none
 is really sent. For production, set `SMTP_URL` and `MAIL_FROM` to your mail provider. The texts are in [`src/auth/auth-mails.ts`](../src/auth/auth-mails.ts).
 
+### Database
+
+The app talks to PostgreSQL through [Prisma](https://www.prisma.io/orm). The tables are in
+[`prisma/schema.prisma`](../prisma/schema.prisma), and the SQL that makes them in
+[`prisma/migrations`](../prisma/migrations). `npm start` and `npm run start:dev` apply new
+migrations first (`prisma migrate deploy`), so the app creates its tables on the first start.
+
+Rules that Prisma cannot describe live only in the migration SQL: the CHECK constraints, the
+trigger that keeps `wallet_entries` append-only, and the partial indexes. To change the
+tables, edit the schema, run `npm run db:migrate:new`, and read the SQL it writes before you
+apply it. Prisma reads the index `idx_payments_unsettled` back in a form it does not
+recognize, so each new migration starts by dropping and re-creating it: delete those lines.
+
+**Upgrading a database made by the TypeORM version.** It already has every table of
+`0_init`. Tell Prisma so once, before the first start, or the start fails with "relation
+already exists":
+
+```bash
+npx prisma migrate resolve --applied 0_init
+```
+
+The next start then applies the later migrations, such as `20261218000000_uid_columns`, which
+renames `id` to `uid` and `user_id` to `user_uid` without rewriting any row. The old
+`migrations` table is no longer used; `DROP TABLE migrations` removes it.
+
+New migrations are named `YYYYMMDDHHMMSS_snake_case_description`.
+
+**Prisma Postgres.** The app works with any PostgreSQL database in `DATABASE_URL`. To use
+Prisma Postgres:
+
+1. Create a database at [console.prisma.io](https://console.prisma.io). Pick the region closest
+   to your server; it cannot be changed later.
+2. Click **Connect** and copy the direct connection string, with **Connection pooling** off.
+   The app runs its migrations over this connection, and Prisma advises against pooling there.
+3. Put it in `.env` as `DATABASE_URL`, with `sslmode=require` changed to `sslmode=verify-full`.
+4. On the free plan, set `PENDING_CHECK_SECONDS=120` or more. At 30 seconds, an idle app alone
+   uses about 173,000 of the 200,000 operations a month.
+
+The tests use the local Docker database. Never point `TEST_DATABASE_URL` at real data: they
+empty every table.
+
 ### Admins
 
 There is no endpoint that makes someone an admin. Do it in the database:
@@ -62,18 +115,20 @@ There is no endpoint that makes someone an admin. Do it in the database:
 docker compose exec postgres psql -U payway -c "UPDATE users SET role = 'ADMIN' WHERE email = 'you@example.com'"
 ```
 
+On Prisma Postgres, run the same `UPDATE` with `psql "<your connection string>"`.
+
 Limits: 20 logins a minute per IP and 10 per email every 15 minutes, and 5 unpaid top-ups per
 user. Behind a proxy, set `TRUST_PROXY_HOPS`, or all clients count as one IP.
 
 ```bash
-curl -X POST http://localhost:3200/api/v1/payments/qr \
+curl -X POST http://localhost:3200/api/v1/payment/qr \
   -H "x-api-key: $API_KEY" -H 'Content-Type: application/json' \
-  -d '{"orderId":"ORDER-1001","amount":1.5,"currency":"USD"}'
+  -d '{"order_id":"ORDER-1001","amount":1.5,"currency":"USD"}'
 ```
 
 ## How a payment is confirmed
 
-1. `POST /payments/qr` stores a `PENDING` payment and returns the QR to display.
+1. `POST /payment/qr` stores a `PENDING` payment and returns the QR to display.
 2. The customer pays, and PayWay calls `/payway/callback`.
 3. The callback body is not trusted, because PayWay documents no signature for it. The API
    takes only `tran_id` and asks PayWay's Check transaction API for the status and amount.
@@ -101,15 +156,15 @@ Each user has one balance per currency, and every wallet belongs to a row in `us
 This query must always return no rows:
 
 ```sql
-SELECT w.id, w.balance, SUM(e.amount) FROM wallets w
-LEFT JOIN wallet_entries e ON e.wallet_id = w.id
-GROUP BY w.id HAVING w.balance <> COALESCE(SUM(e.amount), 0);
+SELECT w.uid, w.balance, SUM(e.amount) FROM wallets w
+LEFT JOIN wallet_entries e ON e.wallet_uid = w.uid
+GROUP BY w.uid HAVING w.balance <> COALESCE(SUM(e.amount), 0);
 ```
 
 ## Refunds
 
 Set `PAYWAY_RSA_PUBLIC_KEY` first; until then refunds answer 503. Then an admin can call
-`POST /payments/{tranId}/refunds` with an `amount`, a unique `reference` and an optional
+`POST /payment/{tran_id}/refunds` with an `amount`, a unique `reference` and an optional
 `reason`, up to 30 days after the payment was created. Partial refunds are fine.
 
 1. For a top-up, the money leaves the wallet first (`REFUND` in the ledger). If the customer
@@ -137,7 +192,7 @@ hour.
 - `GET /reconciliation/runs`: the reports, with totals per day for both sides.
 - `POST /reconciliation/runs`: repeat the latest report now.
 - `GET /reconciliation/issues`: the open differences.
-- `POST /reconciliation/issues/{id}/resolve`: close one with a `note`, and its
+- `POST /reconciliation/issues/{uid}/resolve`: close one with a `note`, and its
   `detail` as you read it. It opens again if its numbers change.
 
 A payment that PayWay says was paid, but that we missed, is credited automatically (less
@@ -146,10 +201,10 @@ what PayWay already refunded) and counted in `recovered`. Nothing else moves mon
 | Issue | Meaning | What to do |
 |---|---|---|
 | `UNKNOWN_PAYMENT` | PayWay received money that we have no record of | Find the customer; refund it in the PayWay portal if needed |
-| `REFUND_MISMATCH` | Refunded outside this API, a refund PayWay does not have, or a wallet credited wrongly | Read the numbers in `detail`. For a portal refund, charge the wallet with `/wallets/{userId}/spend` and a reference like `PORTAL-REFUND-<tranId>` |
+| `REFUND_MISMATCH` | Refunded outside this API, a refund PayWay does not have, or a wallet credited wrongly | Read the numbers in `detail`. For a portal refund, charge the wallet with `/wallet/{user_uid}/spend` and a reference like `PORTAL-REFUND-<tran_id>` |
 | `AMOUNT_MISMATCH` | The amounts differ | Ask PayWay |
 | `MISSING_AT_PAYWAY` | Paid here, but not at PayWay | Ask PayWay before the customer spends it |
-| `NOT_APPROVED` | Paid at PayWay, and could not be updated here | Call `/payments/{tranId}/check` |
+| `NOT_APPROVED` | Paid at PayWay, and could not be updated here | Call `/payment/{tran_id}/check` |
 | `LEDGER_MISMATCH` | A balance was changed without the ledger | Find who changed the database |
 
 This compares with PayWay's records. It does not check that PayWay's settlement arrived in your

@@ -1,11 +1,11 @@
 import { createHmac, randomInt } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
-import { DataSource, IsNull } from 'typeorm';
+import { Injectable, Logger } from '@nestjs/common';
 import { Env } from '../config/env.js';
+import { PrismaService } from '../database/prisma.service.js';
 import { MailService } from '../mail/mail.service.js';
 import { resetPasswordMail, verifyEmailMail } from './auth-mails.js';
 import { EmailCodesRepository, type CodePurpose } from './email-codes.repository.js';
-import { User } from './user.entity.js';
+import type { User } from './user.model.js';
 
 export const CODE_LIFETIME_MINUTES = 15;
 
@@ -17,9 +17,11 @@ const MAILS = { VERIFY_EMAIL: verifyEmailMail, RESET_PASSWORD: resetPasswordMail
 
 @Injectable()
 export class EmailCodesService {
+  private readonly logger = new Logger(EmailCodesService.name);
+
   constructor(
     private readonly env: Env,
-    private readonly dataSource: DataSource,
+    private readonly prisma: PrismaService,
     private readonly codes: EmailCodesRepository,
     private readonly mail: MailService,
   ) {}
@@ -33,42 +35,35 @@ export class EmailCodesService {
    */
   async send(user: User, purpose: CodePurpose, newPasswordHash?: string): Promise<void> {
     const code = generateCode();
-    const isReplaced = await this.dataSource.transaction(async (manager) => {
+    const isReplaced = await this.prisma.$transaction(async (tx) => {
       if (purpose === 'VERIFY_EMAIL') {
-        const unverified = await manager.findOne(User, {
-          where: { id: user.id, emailVerifiedAt: IsNull() },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!unverified) return false;
+        const unverified = await tx.$queryRaw<unknown[]>`
+          SELECT 1 FROM users WHERE uid = ${user.uid}::uuid AND email_verified_at IS NULL FOR UPDATE`;
+        if (unverified.length === 0) return false;
       }
-      const codeHash = this.hash(user.id, purpose, code);
-      const isAllowed = await this.codes.replace(
-        manager,
-        user.id,
-        purpose,
-        codeHash,
-        CODE_LIFETIME_MINUTES,
-      );
+      const codeHash = this.hash(user.uid, purpose, code);
+      const isAllowed = await this.codes.replace(tx, user.uid, purpose, codeHash, CODE_LIFETIME_MINUTES);
       if (isAllowed && newPasswordHash) {
-        await manager.update(User, { id: user.id }, { passwordHash: newPasswordHash });
+        await tx.users.update({ where: { uid: user.uid }, data: { password_hash: newPasswordHash } });
       }
       return isAllowed;
     });
     if (isReplaced) {
       const readable = `${code.slice(0, 4)}-${code.slice(4)}`;
       this.mail.send({ to: user.email, ...MAILS[purpose](readable, CODE_LIFETIME_MINUTES) });
+      this.logger.log(`Sent a ${purpose} code to user ${user.uid}`);
     }
   }
 
-  consume(userId: string, purpose: CodePurpose, code: string): Promise<boolean> {
-    return this.codes.consume(userId, purpose, this.hash(userId, purpose, code));
+  consume(userUid: string, purpose: CodePurpose, code: string): Promise<boolean> {
+    return this.codes.consume(userUid, purpose, this.hash(userUid, purpose, code));
   }
 
   /** Keyed, so that a copy of the database alone is not enough to recover codes. */
-  private hash(userId: string, purpose: CodePurpose, code: string): string {
+  private hash(userUid: string, purpose: CodePurpose, code: string): string {
     const normalized = code.toUpperCase().replace(/[\s-]/g, '');
     return createHmac('sha256', this.env.API_KEY)
-      .update(`email-code:${purpose}:${userId}:${normalized}`)
+      .update(`email-code:${purpose}:${userUid}:${normalized}`)
       .digest('hex');
   }
 }

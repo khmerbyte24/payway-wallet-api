@@ -16,9 +16,9 @@ const MAX_AMOUNT = 999_999_999;
 const MAX_PAGE_SIZE = 100;
 
 export class WalletParamsDto {
-  @ApiProperty({ format: 'uuid' })
+  @ApiProperty({ format: 'uuid', example: '01935283-8939-788d-860a-1b7222b0596f' })
   @IsUUID()
-  userId!: string;
+  user_uid!: string;
 }
 
 export class SpendDto {
@@ -47,18 +47,22 @@ export class SpendDto {
 }
 
 export class EntriesQueryDto {
-  @ApiProperty({ enum: CURRENCIES })
+  @ApiProperty({ enum: CURRENCIES, example: 'USD' })
   @IsIn(CURRENCIES)
   currency!: Currency;
 
-  @ApiProperty({ required: false, default: 20, minimum: 1, maximum: MAX_PAGE_SIZE })
+  @ApiProperty({ required: false, default: 20, minimum: 1, maximum: MAX_PAGE_SIZE, example: 20 })
   @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(MAX_PAGE_SIZE)
   limit: number = 20;
 
-  @ApiProperty({ required: false, description: 'ID of the last entry on the previous page' })
+  @ApiProperty({
+    required: false,
+    example: '42',
+    description: 'id of the last entry on the previous page',
+  })
   @IsOptional()
   @Matches(/^\d{1,18}$/, { message: 'before must be an entry ID' })
   before?: string;

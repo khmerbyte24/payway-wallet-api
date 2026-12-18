@@ -5,7 +5,7 @@ import { ReconciliationService } from '../src/reconciliation/reconciliation.serv
 import { TestApp } from './test-app.js';
 
 let testApp: TestApp;
-let userId: string;
+let userUid: string;
 
 beforeAll(async () => {
   testApp = await TestApp.start();
@@ -14,7 +14,7 @@ beforeEach(async () => {
   await testApp.clear();
   testApp.payway.transactions.clear();
   testApp.payway.listRequests = 0;
-  userId = await testApp.createUser('dara@shop.test');
+  userUid = await testApp.createUser('dara@shop.test');
 });
 afterAll(() => testApp?.stop());
 
@@ -23,9 +23,9 @@ const yesterday = () => cambodianDay(new Date(), -1);
 
 const startTopUp = async (amount: number): Promise<string> => {
   const { body } = await testApp
-    .post(`/wallets/${userId}/topups`, { amount, currency: 'USD' })
+    .post(`/wallet/${userUid}/top-ups`, { amount, currency: 'USD' })
     .expect(201);
-  return body.data.tranId as string;
+  return body.data.tran_id as string;
 };
 const topUp = async (amount: number): Promise<string> => {
   const tranId = await startTopUp(amount);
@@ -53,21 +53,21 @@ const run = async () => {
   const { body } = await testApp.get('/reconciliation/runs').expect(200);
   return body.data[0];
 };
-const issues = async (): Promise<{ id: string; type: string; subject: string; detail: string }[]> =>
+const issues = async (): Promise<{ uid: string; type: string; subject: string; detail: string }[]> =>
   (await testApp.get('/reconciliation/issues').expect(200)).body.data;
 const balance = async (): Promise<number> =>
-  (await testApp.get(`/wallets/${userId}`).expect(200)).body.data[0].balance as number;
+  (await testApp.get(`/wallet/${userUid}`).expect(200)).body.data[0].balance as number;
 
 describe('daily comparison with PayWay', () => {
   it('reports equal totals per day when everything matches', async () => {
     const tranId = await topUp(10);
     await topUp(5);
-    await testApp.post(`/payments/${tranId}/refunds`, { amount: 4, reference: 'R-1' }).expect(201);
+    await testApp.post(`/payment/${tranId}/refunds`, { amount: 4, reference: 'R-1' }).expect(201);
     await age(2);
 
     const result = await run();
 
-    expect(result).toMatchObject({ reportDate: yesterday(), status: 'COMPLETED', recovered: 0 });
+    expect(result).toMatchObject({ report_date: yesterday(), status: 'COMPLETED', recovered: 0 });
     const side = { count: 2, amount: 15, refunded: 4 };
     expect(result.days).toEqual([
       { date: cambodianDay(new Date(), -2), currency: 'USD', payway: side, ours: side },
@@ -93,7 +93,7 @@ describe('daily comparison with PayWay', () => {
     const tranId = await startTopUp(10);
     testApp.payway.refundOutside(tranId, 4);
     await age(5);
-    expect(await run()).toMatchObject({ recovered: 1, newIssues: 0 });
+    expect(await run()).toMatchObject({ recovered: 1, new_issues: 0 });
     expect(await balance()).toBe(6);
     expect(await issues()).toEqual([]);
   });
@@ -118,7 +118,7 @@ describe('daily comparison with PayWay', () => {
     });
     await age(25);
 
-    expect(await run()).toMatchObject({ newIssues: 3 });
+    expect(await run()).toMatchObject({ new_issues: 3 });
 
     const found = (await issues()).map(({ type, subject }) => [type, subject]);
     expect(found.sort()).toEqual([
@@ -129,7 +129,7 @@ describe('daily comparison with PayWay', () => {
     expect(await balance()).toBe(15);
     expect(testApp.outbox.map(({ to }) => to)).toEqual(['admin@shop.test']);
 
-    expect(await run()).toMatchObject({ newIssues: 0 });
+    expect(await run()).toMatchObject({ new_issues: 0 });
     expect(await issues()).toHaveLength(3);
     expect(testApp.outbox).toHaveLength(1);
   });
@@ -149,14 +149,14 @@ describe('daily comparison with PayWay', () => {
         createdAt: new Date(Date.now() - 2 * DAY_MS),
       });
     }
-    expect(await run()).toMatchObject({ newIssues: 1001 });
+    expect(await run()).toMatchObject({ new_issues: 1001 });
   });
 
   it('leaves today for the next report', async () => {
     testApp.payway.transactions.set('TODAY', {
       amount: 1, currency: 'USD', status: 'APPROVED', refunded: 0,
     });
-    expect(await run()).toMatchObject({ newIssues: 0, days: [] });
+    expect(await run()).toMatchObject({ new_issues: 0, days: [] });
   });
 });
 
@@ -168,28 +168,28 @@ describe('issues', () => {
     await run();
     const [issue] = await issues();
 
-    await testApp.post(`/reconciliation/issues/${issue!.id}/resolve`, {}).expect(400);
+    await testApp.post(`/reconciliation/issues/${issue!.uid}/resolve`, {}).expect(400);
     const resolve = () =>
-      testApp.post(`/reconciliation/issues/${issue!.id}/resolve`, {
+      testApp.post(`/reconciliation/issues/${issue!.uid}/resolve`, {
         note: 'Charged the wallet',
         detail: issue!.detail,
       });
     await testApp
-      .post(`/reconciliation/issues/${issue!.id}/resolve`, { note: '  ', detail: issue!.detail })
+      .post(`/reconciliation/issues/${issue!.uid}/resolve`, { note: '  ', detail: issue!.detail })
       .expect(400);
     // The numbers are not the ones the admin looked at.
     await testApp
-      .post(`/reconciliation/issues/${issue!.id}/resolve`, { note: 'ok', detail: 'older' })
+      .post(`/reconciliation/issues/${issue!.uid}/resolve`, { note: 'ok', detail: 'older' })
       .expect(409);
     await resolve().expect(200);
     await resolve().expect(409);
     await run();
     expect(await issues()).toEqual([]);
-    const all = await testApp.get('/reconciliation/issues?includeResolved=true').expect(200);
+    const all = await testApp.get('/reconciliation/issues?include_resolved=true').expect(200);
     expect(all.body.data).toMatchObject([{ note: 'Charged the wallet' }]);
 
     testApp.payway.refundOutside(tranId, 1);
-    expect(await run()).toMatchObject({ newIssues: 1 });
+    expect(await run()).toMatchObject({ new_issues: 1 });
     expect(await issues()).toHaveLength(1);
   });
 
@@ -233,11 +233,11 @@ describe('schedule', () => {
       (await testApp.get('/reconciliation/runs').expect(200)).body.data[0];
 
     await daily();
-    expect(await result()).toMatchObject({ status: 'FAILED', recovered: 1, newIssues: 1 });
+    expect(await result()).toMatchObject({ status: 'FAILED', recovered: 1, new_issues: 1 });
     expect(await balance()).toBe(10);
     await testApp.sql(`UPDATE reconciliation_runs SET started_at = now() - interval '61 minutes'`);
     await daily();
-    expect(await result()).toMatchObject({ status: 'COMPLETED', recovered: 1, newIssues: 1 });
+    expect(await result()).toMatchObject({ status: 'COMPLETED', recovered: 1, new_issues: 1 });
   });
 
   it('is for admins only', async () => {

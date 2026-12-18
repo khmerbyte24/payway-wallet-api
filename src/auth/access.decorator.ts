@@ -6,8 +6,8 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiForbiddenResponse, ApiSecurity, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { ErrorResponse } from '../common/error-response.dto.js';
-import type { User } from './user.entity.js';
+import { ErrorResponse } from '../common/dto/error-response.dto.js';
+import type { User } from './user.model.js';
 
 export const API_KEY_HEADER = 'x-api-key';
 export const ACCESS_LEVEL = 'accessLevel';

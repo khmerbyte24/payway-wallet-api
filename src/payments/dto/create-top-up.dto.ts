@@ -27,15 +27,17 @@ export class CreateTopUpDto {
   @ApiProperty({
     enum: PAYMENT_OPTIONS,
     default: 'abapay_khqr',
+    example: 'abapay_khqr',
     required: false,
     description: 'wechat and alipay only support USD',
   })
   @IsIn(PAYMENT_OPTIONS)
-  paymentOption: PaymentOption = 'abapay_khqr';
+  payment_option: PaymentOption = 'abapay_khqr';
 
   // Capped at one day: PayWay's status check only covers the last 7 days.
   @ApiProperty({
     default: 15,
+    example: 15,
     minimum: 3,
     maximum: ONE_DAY_IN_MINUTES,
     required: false,
@@ -44,7 +46,7 @@ export class CreateTopUpDto {
   @IsInt()
   @Min(3)
   @Max(ONE_DAY_IN_MINUTES)
-  lifetimeMinutes: number = 15;
+  lifetime_minutes: number = 15;
 }
 
 const ONE_HOUR_IN_MINUTES = 60;
@@ -53,11 +55,12 @@ const ONE_HOUR_IN_MINUTES = 60;
 export class CreateMyTopUpDto extends CreateTopUpDto {
   @ApiProperty({
     default: 15,
+    example: 15,
     minimum: 3,
     maximum: ONE_HOUR_IN_MINUTES,
     required: false,
     description: 'Minutes until the QR expires',
   })
   @Max(ONE_HOUR_IN_MINUTES)
-  override lifetimeMinutes: number = 15;
+  override lifetime_minutes: number = 15;
 }

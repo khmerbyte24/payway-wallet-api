@@ -1,25 +1,29 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import {
-  ApiAcceptedResponse,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
+import {
   ApiBadRequestResponse,
   ApiConflictResponse,
   ApiNotFoundResponse,
-  ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
 import { Access, type AuthenticatedRequest } from '../auth/access.decorator.js';
-import { ErrorResponse } from '../common/error-response.dto.js';
-import {
-  IssueResponse,
-  IssuesQueryDto,
-  IssuesResponse,
-  ResolveIssueDto,
-  RunsResponse,
-} from './dto/reconciliation.dto.js';
+import { ApiResponseOf, ResponseDto } from '../common/dto/default-response.dto.js';
+import { ErrorResponse } from '../common/dto/error-response.dto.js';
+import { IssueDto, IssuesQueryDto, ResolveIssueDto, RunDto } from './dto/reconciliation.dto.js';
 import { ReconciliationService } from './reconciliation.service.js';
 
-@ApiTags('reconciliation')
+@ApiTags('RECONCILIATION')
 @Access('admin')
 @Controller('reconciliation')
 export class ReconciliationController {
@@ -28,45 +32,43 @@ export class ReconciliationController {
   @Post('runs')
   @HttpCode(202)
   @ApiOperation({ summary: 'Repeat the report up to yesterday now, in the background' })
-  @ApiAcceptedResponse({ schema: { example: { success: true } } })
+  @ApiResponseOf(null, { status: HttpStatus.ACCEPTED })
   @ApiConflictResponse({ type: ErrorResponse, description: 'Already running' })
-  async start(): Promise<{ success: true }> {
+  async start(): Promise<ResponseDto> {
     await this.reconciliation.startNow();
-    return { success: true };
+    return new ResponseDto();
   }
 
   @Get('runs')
   @ApiOperation({ summary: 'Get the last 31 reports, newest first' })
-  @ApiOkResponse({ type: RunsResponse })
-  async runs(): Promise<RunsResponse> {
-    return { success: true, data: await this.reconciliation.listRuns() };
+  @ApiResponseOf(RunDto, { isArray: true })
+  async runs(): Promise<ResponseDto<RunDto[]>> {
+    return new ResponseDto(await this.reconciliation.listRuns());
   }
 
   @Get('issues')
   @ApiOperation({ summary: 'List differences that a person has to look at, newest first' })
-  @ApiOkResponse({ type: IssuesResponse })
-  async issues(@Query() { includeResolved }: IssuesQueryDto): Promise<IssuesResponse> {
-    return { success: true, data: await this.reconciliation.listIssues(includeResolved) };
+  @ApiResponseOf(IssueDto, { isArray: true })
+  async issues(@Query() { include_resolved }: IssuesQueryDto): Promise<ResponseDto<IssueDto[]>> {
+    return new ResponseDto(await this.reconciliation.listIssues(include_resolved));
   }
 
-  @Post('issues/:id/resolve')
+  @Post('issues/:uid/resolve')
   @HttpCode(200)
   @ApiOperation({
     summary: 'Close an issue with a note about what was done',
     description: 'Moves no money. The issue opens again if its numbers change.',
   })
-  @ApiOkResponse({ type: IssueResponse })
+  @ApiResponseOf(IssueDto)
   @ApiBadRequestResponse({ type: ErrorResponse })
   @ApiNotFoundResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse, description: 'Already resolved, or its numbers changed' })
   async resolve(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('uid', ParseUUIDPipe) uid: string,
     @Body() { detail, note }: ResolveIssueDto,
     @Req() { user }: AuthenticatedRequest,
-  ): Promise<IssueResponse> {
-    return {
-      success: true,
-      data: await this.reconciliation.resolveIssue(id, detail, note, user?.id ?? null),
-    };
+  ): Promise<ResponseDto<IssueDto>> {
+    const issue = await this.reconciliation.resolveIssue(uid, detail, note, user?.uid ?? null);
+    return new ResponseDto(issue);
   }
 }

@@ -21,7 +21,7 @@ export default defineConfig({
     include: ['src/**/*.spec.ts', 'test/**/*.e2e-spec.ts'],
     coverage: {
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.spec.ts', 'src/main.ts'],
+      exclude: ['src/**/*.spec.ts', 'src/main.ts', 'src/generated/**'],
       thresholds: { lines: 80, functions: 80, branches: 80, statements: 80 },
     },
   },

@@ -1,12 +1,13 @@
+import { execFileSync } from 'node:child_process';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
-import { DataSource } from 'typeorm';
-import { AppModule } from '../src/app.module.js';
+import pg from 'pg';
+import { PaywayApiModule } from '../src/payway-api.module.js';
 import { setupApp } from '../src/app.setup.js';
 import { AuthService } from '../src/auth/auth.service.js';
-import type { UserRole } from '../src/auth/user.entity.js';
+import type { UserRole } from '../src/auth/user.model.js';
 import { hashPassword } from '../src/auth/password.js';
 import { BackgroundTasks } from '../src/common/background-tasks.js';
 import { Env } from '../src/config/env.js';
@@ -19,8 +20,23 @@ const API_KEY = 'e2e-test-api-key-0001';
 const DATABASE_URL =
   process.env.TEST_DATABASE_URL ?? 'postgres://payway:payway@localhost:5440/payway_test';
 
+let isMigrated = false;
+
+/** Brings the test database up to date, once per test file. */
+function migrate(): void {
+  if (isMigrated) return;
+  execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
+    env: { ...process.env, DATABASE_URL },
+    stdio: 'pipe',
+  });
+  isMigrated = true;
+}
+
 /** The real app on a test database, talking to a fake PayWay. */
 export class TestApp {
+  /** For checks and setup in raw SQL, apart from the app's own connections. */
+  private readonly db = new pg.Pool({ connectionString: DATABASE_URL, max: 2 });
+
   private constructor(
     readonly app: INestApplication<App>,
     readonly payway: FakePayway,
@@ -29,6 +45,7 @@ export class TestApp {
   ) {}
 
   static async start(overrides: Partial<Env> = {}): Promise<TestApp> {
+    migrate();
     const payway = new FakePayway();
     const env: Env = {
       PORT: 3200,
@@ -51,7 +68,7 @@ export class TestApp {
       ...overrides,
     };
     const outbox: Mail[] = [];
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    const moduleRef = await Test.createTestingModule({ imports: [PaywayApiModule] })
       .overrideProvider(Env)
       .useValue(env)
       .overrideProvider(MailService)
@@ -67,10 +84,12 @@ export class TestApp {
   async stop(): Promise<void> {
     await this.app.close();
     await this.payway.stop();
+    await this.db.end();
   }
 
-  sql<T = Record<string, unknown>>(query: string, params?: unknown[]): Promise<T[]> {
-    return this.app.get(DataSource).query(query, params);
+  async sql<T = Record<string, unknown>>(query: string, params?: unknown[]): Promise<T[]> {
+    const { rows } = await this.db.query(query, params);
+    return rows as T[];
   }
 
   async clear(): Promise<void> {
@@ -81,11 +100,11 @@ export class TestApp {
 
   /** Adds a user directly, without the cost of hashing a password. */
   async createUser(email: string): Promise<string> {
-    const [user] = await this.sql<{ id: string }>(
-      `INSERT INTO users (email, password_hash) VALUES ($1, 'unusable') RETURNING id`,
+    const [user] = await this.sql<{ uid: string }>(
+      `INSERT INTO users (email, password_hash) VALUES ($1, 'unusable') RETURNING uid`,
       [email],
     );
-    return user!.id;
+    return user!.uid;
   }
 
   /** Adds a verified user, logs in, and returns helpers that send requests as them. */
@@ -97,7 +116,7 @@ export class TestApp {
     const { token, user } = await this.app.get(AuthService).login(email, PASSWORD);
     const server = this.app.getHttpServer();
     return {
-      userId: user.id,
+      userUid: user.uid,
       token,
       get: (path: string) => request(server).get(`/api/v1${path}`).auth(token, { type: 'bearer' }),
       post: (path: string, body?: object) =>

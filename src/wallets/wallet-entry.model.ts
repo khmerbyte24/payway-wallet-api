@@ -1,5 +1,5 @@
 import { toNumber } from '../database/numeric.js';
-import type { WalletEntry as WalletEntryRow } from '../generated/prisma/client.js';
+import type { wallet_entries } from '../generated/prisma/client.js';
 
 /**
  * REFUND: money going back to the customer's bank.
@@ -12,20 +12,20 @@ export type EntryType = (typeof ENTRY_TYPES)[number];
 export interface WalletEntry {
   /** A bigint in the database, kept as a string so that it never loses digits. */
   id: string;
-  walletId: string;
+  wallet_uid: string;
   type: EntryType;
   /** Positive for money in, negative for money out. */
   amount: number;
-  balanceAfter: number;
-  /** PayWay tran_id for a TOPUP, your purchase ID for a SPEND, otherwise the refund ID. */
+  balance_after: number;
+  /** PayWay tran_id for a TOPUP, your purchase ID for a SPEND, otherwise the refund uid. */
   reference: string;
-  createdAt: Date;
+  created_at: Date;
 }
 
-export const toWalletEntry = (row: WalletEntryRow): WalletEntry => ({
+export const toWalletEntry = (row: wallet_entries): WalletEntry => ({
   ...row,
   id: row.id.toString(),
   type: row.type as EntryType,
   amount: toNumber(row.amount),
-  balanceAfter: toNumber(row.balanceAfter),
+  balance_after: toNumber(row.balance_after),
 });

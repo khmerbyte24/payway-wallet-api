@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { PaywayRejectedError, PaywayUnavailableError } from '../payway/payway.errors.js';
+import type { ErrorResponse } from './dto/error-response.dto.js';
 
 interface ApiError {
   status: number;
@@ -15,18 +16,18 @@ interface ApiError {
   message: string;
 }
 
-/** Turns every error into { success: false, error: { code, message } }. */
+/**
+ * Turns every error into { statusCode, error, message }. error is a stable
+ * code that clients may branch on, message is for people.
+ */
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(ApiExceptionFilter.name);
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const { status, code, message } = this.describe(exception);
-    host
-      .switchToHttp()
-      .getResponse<Response>()
-      .status(status)
-      .json({ success: false, error: { code, message } });
+    const body: ErrorResponse = { statusCode: status, error: code, message };
+    host.switchToHttp().getResponse<Response>().status(status).json(body);
   }
 
   private describe(exception: unknown): ApiError {

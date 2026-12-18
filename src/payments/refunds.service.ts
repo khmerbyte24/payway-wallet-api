@@ -13,10 +13,10 @@ import { PaywayClient } from '../payway/payway.client.js';
 import { PaywayRejectedError } from '../payway/payway.errors.js';
 import type { VerifiedTransaction } from '../payway/payway.types.js';
 import type { CreateRefundDto } from './dto/refund.dto.js';
-import type { Payment } from './payment.entity.js';
+import type { Payment } from './payment.model.js';
 import { findAmountProblem } from './payment-rules.js';
 import { PaymentsService } from './payments.service.js';
-import type { Refund } from './refund.entity.js';
+import type { Refund } from './refund.model.js';
 import { RefundsRepository, type StartResult } from './refunds.repository.js';
 
 const MS_PER_HOUR = 3_600_000;
@@ -58,13 +58,13 @@ export class RefundsService {
   async create(
     tranId: string,
     dto: CreateRefundDto,
-    requestedBy: string | null,
+    requesterUid: string | null,
   ): Promise<Refund> {
     if (!this.payway.canRefund) {
       throw new ServiceUnavailableException('Refunds are off: PAYWAY_RSA_PUBLIC_KEY is not set');
     }
     const payment = await this.payments.get(tranId);
-    const problem = findAmountProblem(dto.amount, payment.currency, payment.paymentOption);
+    const problem = findAmountProblem(dto.amount, payment.currency, payment.payment_option);
     if (problem) throw new BadRequestException(problem);
 
     const existing = await this.refunds.findByReference(tranId, dto.reference);
@@ -73,12 +73,12 @@ export class RefundsService {
 
     const current = await this.lookUp(payment);
     const started = await this.refunds.start({
-      tranId,
+      tran_id: tranId,
       reference: dto.reference,
       amount: dto.amount,
-      refundedBefore: current.refundedAmount,
+      refunded_before: current.refundedAmount,
       reason: dto.reason ?? null,
-      requestedBy,
+      requester_uid: requesterUid,
     });
     if (!('refund' in started)) throw describeRefusal(started.outcome);
     if (started.outcome === 'exists') return sameRefund(started.refund, dto);
@@ -94,55 +94,58 @@ export class RefundsService {
         await this.settle(refund);
       } catch (error) {
         // Still PROCESSING: a later round tries again.
-        this.logger.warn(`Could not check refund ${refund.id}: ${String(error)}`);
+        this.logger.warn(`Could not check refund ${refund.uid}: ${String(error)}`);
       }
     }
   }
 
   private async send(refund: Refund): Promise<void> {
-    const { id, tranId, amount, refundedBefore } = refund;
+    const { uid, tran_id, amount, refunded_before } = refund;
     let total: number | null;
     try {
-      total = await this.payway.refund(tranId, amount);
+      total = await this.payway.refund(tran_id, amount);
     } catch (error) {
       if (error instanceof PaywayRejectedError && REFUSED_CODES.has(error.paywayCode)) {
-        this.logger.warn(`Refund ${id} of ${tranId} was refused: ${error.message}`);
+        this.logger.warn(`Refund ${uid} of ${tran_id} was refused: ${error.message}`);
         await this.refunds.fail(refund, {
           code: error.paywayCode,
           message: error.paywayMessage,
         });
         return;
       }
-      this.logger.error(`Refund ${id} of ${tranId} has an unknown result: ${String(error)}`);
+      this.logger.error(
+        `Refund ${uid} of ${tran_id} has an unknown result: ${String(error)}`,
+        error instanceof Error ? error.stack : undefined,
+      );
       return;
     }
-    await this.refunds.succeed(refund, total ?? addMoney(refundedBefore, amount));
-    this.logger.log(`Refunded ${amount} of ${tranId} (refund ${id})`);
+    await this.refunds.succeed(refund, total ?? addMoney(refunded_before, amount));
+    this.logger.log(`Refunded ${amount} of ${tran_id} (refund ${uid})`);
   }
 
   private async settle(refund: Refund): Promise<void> {
-    const { id, tranId, amount, refundedBefore } = refund;
-    const { refundedAmount } = await this.lookUp(await this.payments.get(tranId));
+    const { uid, tran_id, amount, refunded_before } = refund;
+    const { refundedAmount } = await this.lookUp(await this.payments.get(tran_id));
 
-    if (isSameAmount(refundedAmount, addMoney(refundedBefore, amount))) {
+    if (isSameAmount(refundedAmount, addMoney(refunded_before, amount))) {
       await this.refunds.succeed(refund, refundedAmount);
-      this.logger.log(`Refund ${id} of ${tranId} did go through`);
-    } else if (!isSameAmount(refundedAmount, refundedBefore)) {
+      this.logger.log(`Refund ${uid} of ${tran_id} did go through`);
+    } else if (!isSameAmount(refundedAmount, refunded_before)) {
       this.logger.error(
-        `Refund ${id} of ${tranId} needs review: PayWay refunded ${refundedAmount} in total, ` +
-          `expected ${refundedBefore} or ${addMoney(refundedBefore, amount)}`,
+        `Refund ${uid} of ${tran_id} needs review: PayWay refunded ${refundedAmount} in total, ` +
+          `expected ${refunded_before} or ${addMoney(refunded_before, amount)}`,
       );
-    } else if (hoursSince(refund.createdAt) >= GIVE_UP_HOURS) {
+    } else if (hoursSince(refund.created_at) >= GIVE_UP_HOURS) {
       await this.refunds.fail(refund, {
         code: 'NOT_REFUNDED',
         message: `PayWay showed no refund after ${GIVE_UP_HOURS} hours`,
       });
-      this.logger.warn(`Refund ${id} of ${tranId} never happened; the money was released`);
+      this.logger.warn(`Refund ${uid} of ${tran_id} never happened; the money was released`);
     }
   }
 
   private async lookUp(payment: Payment): Promise<VerifiedTransaction> {
-    const current = await this.payway.getTransactionDetails(payment.tranId);
+    const current = await this.payway.getTransactionDetails(payment.tran_id);
     if (!isSameAmount(current.originalAmount, payment.amount)) {
       throw new BadGatewayException('PayWay returned a different amount for this payment');
     }
@@ -152,9 +155,9 @@ export class RefundsService {
 
 function assertRefundable(payment: Payment): void {
   if (payment.status !== 'APPROVED' && payment.status !== 'REFUNDED') {
-    throw new ConflictException(`Payment ${payment.tranId} is ${payment.status}, not paid`);
+    throw new ConflictException(`Payment ${payment.tran_id} is ${payment.status}, not paid`);
   }
-  if (hoursSince(payment.createdAt) >= REFUND_WINDOW_HOURS) {
+  if (hoursSince(payment.created_at) >= REFUND_WINDOW_HOURS) {
     throw new ConflictException('PayWay only refunds payments up to 30 days old');
   }
 }

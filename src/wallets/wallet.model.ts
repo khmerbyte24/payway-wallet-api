@@ -1,18 +1,18 @@
 import { toNumber } from '../database/numeric.js';
-import type { Wallet as WalletRow } from '../generated/prisma/client.js';
+import type { wallets } from '../generated/prisma/client.js';
 import type { Currency } from '../payway/payway.types.js';
 
 /** One balance per user and currency. Changed only together with a WalletEntry. */
 export interface Wallet {
-  id: string;
-  userId: string;
+  uid: string;
+  user_uid: string;
   currency: Currency;
   balance: number;
-  createdAt: Date;
-  updatedAt: Date;
+  created_at: Date;
+  updated_at: Date;
 }
 
-export const toWallet = (row: WalletRow): Wallet => ({
+export const toWallet = (row: wallets): Wallet => ({
   ...row,
   currency: row.currency as Currency,
   balance: toNumber(row.balance),

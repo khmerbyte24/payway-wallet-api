@@ -1,5 +1,5 @@
 import { toNumber, toNumberOrNull } from '../database/numeric.js';
-import type { Payment as PaymentRow } from '../generated/prisma/client.js';
+import type { payments } from '../generated/prisma/client.js';
 import type { Currency, PaymentOption } from '../payway/payway.types.js';
 
 /**
@@ -18,34 +18,34 @@ export const PAYMENT_STATUSES = [
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 export interface Payment {
-  tranId: string;
-  orderId: string;
+  tran_id: string;
+  order_id: string;
   /** The wallet this payment tops up, or null for an ordinary order. */
-  walletId: string | null;
+  wallet_uid: string | null;
   amount: number;
   currency: Currency;
-  paymentOption: PaymentOption;
+  payment_option: PaymentOption;
   status: PaymentStatus;
-  qrString: string | null;
+  qr_string: string | null;
   deeplink: string | null;
-  approvalCode: string | null;
-  paidAmount: number | null;
-  paidCurrency: string | null;
-  refundedAmount: number;
-  expiresAt: Date;
+  approval_code: string | null;
+  paid_amount: number | null;
+  paid_currency: string | null;
+  refunded_amount: number;
+  expires_at: Date;
   /** When the pending payments job last asked PayWay about this payment. */
-  lastCheckedAt: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
+  last_checked_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
 }
 
 /** The database's CHECK constraints keep currency and status to their lists. */
-export const toPayment = (row: PaymentRow): Payment => ({
+export const toPayment = (row: payments): Payment => ({
   ...row,
   amount: toNumber(row.amount),
   currency: row.currency as Currency,
-  paymentOption: row.paymentOption as PaymentOption,
+  payment_option: row.payment_option as PaymentOption,
   status: row.status as PaymentStatus,
-  paidAmount: toNumberOrNull(row.paidAmount),
-  refundedAmount: toNumber(row.refundedAmount),
+  paid_amount: toNumberOrNull(row.paid_amount),
+  refunded_amount: toNumber(row.refunded_amount),
 });

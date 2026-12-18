@@ -2,28 +2,31 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { hasValidDecimals, isSameAmount, MAX_DECIMALS } from '../common/money.js';
 import type { EntriesQueryDto, SpendDto } from './dto/wallet-request.dto.js';
-import type { WalletEntry } from './wallet-entry.entity.js';
-import type { Wallet } from './wallet.entity.js';
+import type { WalletEntry } from './wallet-entry.model.js';
+import type { Wallet } from './wallet.model.js';
 import { WalletsRepository } from './wallets.repository.js';
 
 @Injectable()
 export class WalletsService {
+  private readonly logger = new Logger(WalletsService.name);
+
   constructor(private readonly wallets: WalletsRepository) {}
 
-  getWallets(userId: string): Promise<Wallet[]> {
-    return this.wallets.findByUser(userId);
+  getWallets(userUid: string): Promise<Wallet[]> {
+    return this.wallets.findByUser(userUid);
   }
 
-  getEntries(userId: string, query: EntriesQueryDto): Promise<WalletEntry[]> {
-    return this.wallets.findEntries(userId, query.currency, query.limit, query.before);
+  getEntries(userUid: string, query: EntriesQueryDto): Promise<WalletEntry[]> {
+    return this.wallets.findEntries(userUid, query.currency, query.limit, query.before);
   }
 
-  async spend(userId: string, dto: SpendDto): Promise<WalletEntry> {
+  async spend(userUid: string, dto: SpendDto): Promise<WalletEntry> {
     const { amount, currency, reference } = dto;
     if (!hasValidDecimals(amount, currency)) {
       throw new BadRequestException(
@@ -31,9 +34,10 @@ export class WalletsService {
       );
     }
 
-    const result = await this.wallets.spend(userId, currency, amount, reference);
+    const result = await this.wallets.spend(userUid, currency, amount, reference);
     switch (result.outcome) {
       case 'spent':
+        this.logger.log(`User ${userUid} spent ${amount} ${currency} (${reference})`);
         return result.entry;
       case 'already-spent':
         if (!isSameAmount(result.entry.amount, -amount)) {
@@ -41,8 +45,9 @@ export class WalletsService {
         }
         return result.entry;
       case 'no-wallet':
-        throw new NotFoundException(`User ${userId} has no ${currency} wallet`);
+        throw new NotFoundException(`User ${userUid} has no ${currency} wallet`);
       case 'insufficient-balance':
+        this.logger.warn(`User ${userUid} cannot spend ${amount} ${currency}: balance too low`);
         throw new UnprocessableEntityException('Insufficient wallet balance');
     }
   }

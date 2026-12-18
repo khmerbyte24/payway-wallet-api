@@ -1,17 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
 
-export class ErrorDetail {
-  @ApiProperty({ example: 'BAD_REQUEST' })
-  code!: string;
+/** What every failed request answers, whatever went wrong. */
+export class ErrorResponse {
+  @ApiProperty({ example: 400 })
+  statusCode!: number;
+
+  @ApiProperty({
+    example: 'BAD_REQUEST',
+    description: 'A stable code to branch on, such as EMAIL_NOT_VERIFIED or PAYWAY_PTL02',
+  })
+  error!: string;
 
   @ApiProperty({ example: 'amount must be at least 0.01 USD' })
   message!: string;
-}
-
-export class ErrorResponse {
-  @ApiProperty({ example: false })
-  success!: boolean;
-
-  @ApiProperty({ type: ErrorDetail })
-  error!: ErrorDetail;
 }

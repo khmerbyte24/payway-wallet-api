@@ -7,5 +7,5 @@ export class CreatePaymentDto extends CreateTopUpDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(64)
-  orderId!: string;
+  order_id!: string;
 }

@@ -9,7 +9,7 @@ and the balance updates once [ABA PayWay](https://developer.payway.com.kh) confi
 Showing a QR code is the easy part. Most of this project deals with what can go wrong around it:
 forged callbacks, lost answers, double refunds, and totals that stop matching.
 
-**Built with** TypeScript, NestJS 12, PostgreSQL 16, TypeORM, OpenAPI, Vitest and Docker.
+**Built with** TypeScript, NestJS 12, PostgreSQL 16, Prisma 7, OpenAPI, Vitest and Docker.
 
 ![Swagger UI listing the API endpoints](docs/swagger.png)
 
@@ -71,10 +71,14 @@ cp .env.example .env   # then fill in API_KEY and the PAYWAY_ values
 npm run start:dev
 ```
 
+To host the data on [Prisma Postgres](https://www.prisma.io/postgres) instead of local Docker,
+see [Database](docs/guide.md#database).
+
 - Swagger UI: http://localhost:3200/docs
 - Test inbox, which catches every email: http://localhost:3202
 
-The [guide](docs/guide.md) covers every endpoint, roles, refunds, reconciliation, and how to
+Every answer is `{ isSuccess, data, message }`, every error `{ statusCode, error, message }`,
+and fields are snake_case. The [guide](docs/guide.md) covers every endpoint, roles, refunds, reconciliation, and how to
 receive callbacks on your machine.
 
 ## Tests
@@ -98,7 +102,9 @@ src/
   payments/         QR payments, top-ups, refunds, background checks
   payway/           PayWay client: signing, encryption, error handling
   reconciliation/   daily comparison with PayWay
-  database/         migrations
+  database/         Prisma client and database helpers
+  common/           response envelope, error filter, money helpers
+prisma/             schema and SQL migrations
 test/               end-to-end tests and the fake PayWay
 ```
 

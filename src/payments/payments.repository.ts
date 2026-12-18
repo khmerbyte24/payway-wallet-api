@@ -1,11 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { In, type Repository } from 'typeorm';
 import { addMoney } from '../common/money.js';
+import { PrismaService } from '../database/prisma.service.js';
 import type { VerifiedTransaction } from '../payway/payway.types.js';
-import { Wallet } from '../wallets/wallet.entity.js';
 import { WalletsRepository } from '../wallets/wallets.repository.js';
-import { Payment, type PaymentStatus } from './payment.entity.js';
+import { toPayment, type Payment, type PaymentStatus } from './payment.model.js';
 
 type SettledStatus = Exclude<PaymentStatus, 'PENDING' | 'FAILED' | 'EXPIRED'>;
 
@@ -23,40 +21,42 @@ const REPLACEABLE: Record<SettledStatus, PaymentStatus[]> = {
 
 export type NewPayment = Pick<
   Payment,
-  'tranId' | 'orderId' | 'walletId' | 'amount' | 'currency' | 'paymentOption' | 'expiresAt'
+  'tran_id' | 'order_id' | 'wallet_uid' | 'amount' | 'currency' | 'payment_option' | 'expires_at'
 >;
 
 @Injectable()
 export class PaymentsRepository {
   constructor(
-    @InjectRepository(Payment) private readonly payments: Repository<Payment>,
+    private readonly prisma: PrismaService,
     private readonly wallets: WalletsRepository,
   ) {}
 
   async createPending(payment: NewPayment): Promise<void> {
-    await this.payments.insert({ ...payment, status: 'PENDING' });
+    await this.prisma.payments.create({ data: { ...payment, status: 'PENDING' } });
   }
 
-  findByTranId(tranId: string): Promise<Payment | null> {
-    return this.payments.findOneBy({ tranId });
+  async findByTranId(tran_id: string): Promise<Payment | null> {
+    const row = await this.prisma.payments.findUnique({ where: { tran_id } });
+    return row && toPayment(row);
   }
 
   /** Top-ups this user could still pay, over all their wallets. */
-  countOpenTopUps(userId: string): Promise<number> {
-    return this.payments
-      .createQueryBuilder('payment')
-      .innerJoin(Wallet, 'wallet', 'wallet.id = payment.walletId')
-      .where('wallet.userId = :userId', { userId })
-      .andWhere(`payment.status = 'PENDING' AND payment.expiresAt > now()`)
-      .getCount();
+  async countOpenTopUps(userUid: string): Promise<number> {
+    const [{ count }] = await this.prisma.$queryRaw<[{ count: number }]>`
+      SELECT count(*)::int AS count FROM payments p JOIN wallets w ON w.uid = p.wallet_uid
+      WHERE w.user_uid = ${userUid}::uuid AND p.status = 'PENDING' AND p.expires_at > now()`;
+    return count;
   }
 
-  async saveQr(tranId: string, qrString: string, deeplink: string | null): Promise<void> {
-    await this.payments.update({ tranId }, { qrString, deeplink });
+  async saveQr(tran_id: string, qr_string: string, deeplink: string | null): Promise<void> {
+    await this.prisma.payments.update({ where: { tran_id }, data: { qr_string, deeplink } });
   }
 
-  async markFailed(tranId: string): Promise<void> {
-    await this.payments.update({ tranId, status: 'PENDING' }, { status: 'FAILED' });
+  async markFailed(tran_id: string): Promise<void> {
+    await this.prisma.payments.updateMany({
+      where: { tran_id, status: 'PENDING' },
+      data: { status: 'FAILED' },
+    });
   }
 
   /**
@@ -68,8 +68,8 @@ export class PaymentsRepository {
    * EXPIRED: every 4 hours for 2 days, in case PayWay settles a payment late.
    */
   async claimDue(limit: number): Promise<string[]> {
-    const [rows] = (await this.payments.query(
-      `UPDATE payments SET last_checked_at = now()
+    const rows = await this.prisma.$queryRaw<{ tran_id: string }[]>`
+      UPDATE payments SET last_checked_at = now()
        WHERE tran_id IN (
          SELECT tran_id FROM payments
          WHERE (
@@ -83,12 +83,10 @@ export class PaymentsRepository {
            AND last_checked_at < now() - interval '4 hours'
          )
          ORDER BY status = 'EXPIRED', COALESCE(last_checked_at, created_at)
-         LIMIT $1
+         LIMIT ${limit}
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING tran_id`,
-      [limit],
-    )) as [{ tran_id: string }[], number];
+       RETURNING tran_id`;
     return rows.map((row) => row.tran_id);
   }
 
@@ -97,13 +95,11 @@ export class PaymentsRepository {
    * minutes leave time for a payment made at the last moment to show up.
    */
   async markExpired(tranId: string): Promise<boolean> {
-    const result = await this.payments
-      .createQueryBuilder()
-      .update({ status: 'EXPIRED' })
-      .where(`tran_id = :tranId AND status = 'PENDING'`, { tranId })
-      .andWhere(`expires_at < now() - interval '10 minutes'`)
-      .execute();
-    return (result.affected ?? 0) > 0;
+    const changed = await this.prisma.$executeRaw`
+      UPDATE payments SET status = 'EXPIRED', updated_at = now()
+      WHERE tran_id = ${tranId} AND status = 'PENDING'
+        AND expires_at < now() - interval '10 minutes'`;
+    return changed > 0;
   }
 
   /**
@@ -114,31 +110,32 @@ export class PaymentsRepository {
   async applyVerified(tranId: string, verified: VerifiedTransaction): Promise<boolean> {
     if (verified.status === 'PENDING') return false;
     const { status } = verified;
-    return this.payments.manager.transaction(async (manager) => {
-      const result = await manager.update(
-        Payment,
-        { tranId, status: In(REPLACEABLE[status]) },
-        {
-          status,
-          approvalCode: verified.approvalCode,
-          paidAmount: verified.paidAmount,
-          paidCurrency: verified.paidCurrency,
-          // Never goes down: a slow, outdated answer may hold a lower total.
-          refundedAmount: () => `GREATEST(refunded_amount, ${Number(verified.refundedAmount)})`,
-        },
-      );
-      if (!result.affected) return false;
+    const replaceable: string[] = REPLACEABLE[status];
+    return this.prisma.$transaction(async (tx) => {
+      // refunded_amount never goes down: a slow, outdated answer may hold a lower total.
+      const changed = await tx.$executeRaw`
+        UPDATE payments SET
+          status = ${status},
+          approval_code = ${verified.approvalCode},
+          paid_amount = ${verified.paidAmount}::numeric,
+          paid_currency = ${verified.paidCurrency},
+          refunded_amount = GREATEST(refunded_amount, ${verified.refundedAmount}::numeric),
+          updated_at = now()
+        WHERE tran_id = ${tranId} AND status = ANY(${replaceable}::text[])`;
+      if (!changed) return false;
 
-      const { walletId, amount } = await manager.findOneByOrFail(Payment, { tranId });
-      if (!walletId) return true;
+      const { wallet_uid, amount } = toPayment(
+        await tx.payments.findUniqueOrThrow({ where: { tran_id: tranId } }),
+      );
+      if (!wallet_uid) return true;
       if (status === 'APPROVED') {
-        await this.wallets.creditTopUp(manager, walletId, amount, tranId);
+        await this.wallets.creditTopUp(tx, wallet_uid, amount, tranId);
       } else if (status === 'REFUNDED' && verified.refundedAmount > 0) {
         // Refunded before we ever saw it paid: the customer is owed the rest.
         const rest = addMoney(amount, -verified.refundedAmount);
-        const isCredited = await this.wallets.hasTopUp(manager, walletId, tranId);
+        const isCredited = await this.wallets.hasTopUp(tx, wallet_uid, tranId);
         if (rest > 0 && !isCredited) {
-          await this.wallets.creditTopUp(manager, walletId, rest, tranId);
+          await this.wallets.creditTopUp(tx, wallet_uid, rest, tranId);
         }
       }
       return true;

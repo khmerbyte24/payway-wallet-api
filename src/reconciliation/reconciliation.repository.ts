@@ -1,18 +1,26 @@
 import { Injectable } from '@nestjs/common';
-import { Any, Between, DataSource, In, IsNull } from 'typeorm';
-import { User } from '../auth/user.entity.js';
-import { Payment } from '../payments/payment.entity.js';
-import { Refund } from '../payments/refund.entity.js';
-import { WalletEntry } from '../wallets/wallet-entry.entity.js';
+import { PrismaService } from '../database/prisma.service.js';
+import { toPayment, type Payment } from '../payments/payment.model.js';
+import { toRefund, type Refund } from '../payments/refund.model.js';
+import { toNumber } from '../database/numeric.js';
 import type { Issue } from './compare.js';
-import { ReconciliationIssue, ReconciliationRun, type DayTotals } from './reconciliation.entities.js';
+import {
+  toIssue,
+  toRun,
+  type DayTotals,
+  type ReconciliationIssue,
+  type ReconciliationRun,
+} from './reconciliation.models.js';
 
 const MAX_RUNS = 31;
 const MAX_ISSUES = 500;
 
+/** A YYYY-MM-DD day, as Prisma passes a date column: midnight UTC. */
+const asDate = (day: string): Date => new Date(`${day}T00:00:00Z`);
+
 @Injectable()
 export class ReconciliationRepository {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /**
    * Starts the report for a day, unless another server has. One that failed or
@@ -20,136 +28,138 @@ export class ReconciliationRepository {
    * Returns the attempt number, or null when there is nothing to do.
    */
   async claimRun(reportDate: string, force: boolean): Promise<number | null> {
-    const [row] = (await this.dataSource.query(
-      `INSERT INTO reconciliation_runs AS r (report_date, status) VALUES ($1, 'RUNNING')
-       ON CONFLICT (report_date) DO UPDATE SET
-         status = 'RUNNING', attempts = r.attempts + 1, error = NULL,
-         -- A retry adds to what the failed attempt already found.
-         recovered = CASE WHEN r.status = 'COMPLETED' THEN 0 ELSE r.recovered END,
-         new_issues = CASE WHEN r.status = 'COMPLETED' THEN 0 ELSE r.new_issues END,
-         started_at = now(), finished_at = NULL
-       WHERE (r.status <> 'COMPLETED' AND r.started_at < now() - interval '1 hour')
-          OR ($2::boolean AND r.status <> 'RUNNING')
-       RETURNING attempts`,
-      [reportDate, force],
-    )) as { attempts: number }[];
+    const [row] = await this.prisma.$queryRaw<{ attempts: number }[]>`
+      INSERT INTO reconciliation_runs AS r (report_date, status) VALUES (${reportDate}::date, 'RUNNING')
+      ON CONFLICT (report_date) DO UPDATE SET
+        status = 'RUNNING', attempts = r.attempts + 1, error = NULL,
+        -- A retry adds to what the failed attempt already found.
+        recovered = CASE WHEN r.status = 'COMPLETED' THEN 0 ELSE r.recovered END,
+        new_issues = CASE WHEN r.status = 'COMPLETED' THEN 0 ELSE r.new_issues END,
+        started_at = now(), finished_at = NULL
+      WHERE (r.status <> 'COMPLETED' AND r.started_at < now() - interval '1 hour')
+         OR (${force}::boolean AND r.status <> 'RUNNING')
+      RETURNING attempts`;
     return row?.attempts ?? null;
   }
 
   /** The attempt keeps a run that was replaced from overwriting the newer one. */
   async completeRun(reportDate: string, attempts: number, days: DayTotals[]): Promise<void> {
-    await this.dataSource.manager.update(
-      ReconciliationRun,
-      { reportDate, attempts, status: 'RUNNING' },
-      { days, status: 'COMPLETED', finishedAt: new Date() },
-    );
+    await this.prisma.reconciliation_runs.updateMany({
+      where: { report_date: asDate(reportDate), attempts, status: 'RUNNING' },
+      data: { days: days as object[], status: 'COMPLETED', finished_at: new Date() },
+    });
   }
 
   /** Saved as it goes, because a payment is only ever recovered once. */
   async addProgress(reportDate: string, recovered: number, newIssues: number): Promise<void> {
-    await this.dataSource.query(
-      `UPDATE reconciliation_runs
-       SET recovered = recovered + $2, new_issues = new_issues + $3 WHERE report_date = $1`,
-      [reportDate, recovered, newIssues],
-    );
+    await this.prisma.reconciliation_runs.updateMany({
+      where: { report_date: asDate(reportDate) },
+      data: { recovered: { increment: recovered }, new_issues: { increment: newIssues } },
+    });
   }
 
   async failRun(reportDate: string, attempts: number, error: string): Promise<void> {
-    await this.dataSource.manager.update(
-      ReconciliationRun,
-      { reportDate, attempts, status: 'RUNNING' },
-      { status: 'FAILED', error: error.slice(0, 255), finishedAt: new Date() },
-    );
+    await this.prisma.reconciliation_runs.updateMany({
+      where: { report_date: asDate(reportDate), attempts, status: 'RUNNING' },
+      data: { status: 'FAILED', error: error.slice(0, 255), finished_at: new Date() },
+    });
   }
 
-  findRuns(): Promise<ReconciliationRun[]> {
-    return this.dataSource.manager.find(ReconciliationRun, {
-      order: { reportDate: 'DESC' },
+  async findRuns(): Promise<ReconciliationRun[]> {
+    const rows = await this.prisma.reconciliation_runs.findMany({
+      orderBy: { report_date: 'desc' },
       take: MAX_RUNS,
     });
+    return rows.map(toRun);
   }
 
-  findPayments(tranIds: string[]): Promise<Payment[]> {
-    return this.dataSource.manager.findBy(Payment, { tranId: Any(tranIds) });
+  async findPayments(tranIds: string[]): Promise<Payment[]> {
+    const rows = await this.prisma.payments.findMany({ where: { tran_id: { in: tranIds } } });
+    return rows.map(toPayment);
   }
 
-  findPaidBetween(from: Date, to: Date): Promise<Payment[]> {
-    return this.dataSource.manager.findBy(Payment, {
-      status: In(['APPROVED', 'REFUNDED']),
-      createdAt: Between(from, to),
+  async findPaidBetween(from: Date, to: Date): Promise<Payment[]> {
+    const rows = await this.prisma.payments.findMany({
+      where: { status: { in: ['APPROVED', 'REFUNDED'] }, created_at: { gte: from, lte: to } },
     });
+    return rows.map(toPayment);
   }
 
   /** What each payment added to its wallet, by tran_id. */
   async findCredits(tranIds: string[]): Promise<Map<string, number>> {
-    const entries = await this.dataSource.manager.findBy(WalletEntry, {
-      type: 'TOPUP',
-      reference: Any(tranIds),
+    const entries = await this.prisma.wallet_entries.findMany({
+      where: { type: 'TOPUP', reference: { in: tranIds } },
     });
-    return new Map(entries.map(({ reference, amount }) => [reference, amount]));
+    return new Map(entries.map(({ reference, amount }) => [reference, toNumber(amount)]));
   }
 
-  findRefunds(tranIds: string[]): Promise<Refund[]> {
-    return this.dataSource.manager.findBy(Refund, { tranId: Any(tranIds) });
+  async findRefunds(tranIds: string[]): Promise<Refund[]> {
+    const rows = await this.prisma.refunds.findMany({ where: { tran_id: { in: tranIds } } });
+    return rows.map(toRefund);
   }
 
-  /** Wallets whose balance is not the sum of their ledger. Always empty, or there is a bug. */
-  findBrokenWallets(): Promise<{ id: string; balance: string; ledger: string }[]> {
-    return this.dataSource.query(`
-      SELECT w.id, w.balance, COALESCE(SUM(e.amount), 0) AS ledger
-      FROM wallets w LEFT JOIN wallet_entries e ON e.wallet_id = w.id
-      GROUP BY w.id HAVING w.balance <> COALESCE(SUM(e.amount), 0)
-    `);
+  /**
+   * Wallets whose balance is not the sum of their ledger. Always empty, or there
+   * is a bug. The amounts are as Postgres writes them, for the issue's detail.
+   */
+  findBrokenWallets(): Promise<{ uid: string; balance: string; ledger: string }[]> {
+    return this.prisma.$queryRaw`
+      SELECT w.uid::text, w.balance::text, COALESCE(SUM(e.amount), 0)::text AS ledger
+      FROM wallets w LEFT JOIN wallet_entries e ON e.wallet_uid = w.uid
+      GROUP BY w.uid HAVING w.balance <> COALESCE(SUM(e.amount), 0)`;
   }
 
   /** Returns whether it is new, or has other numbers than last time. */
   async recordIssue({ type, subject, detail }: Issue): Promise<boolean> {
-    const [row] = (await this.dataSource.query(
-      `WITH old AS (
-         SELECT detail FROM reconciliation_issues WHERE type = $1 AND subject = $2
-       )
-       INSERT INTO reconciliation_issues AS i (type, subject, detail) VALUES ($1, $2, $3)
-       ON CONFLICT (type, subject) DO UPDATE SET
-         detail = excluded.detail,
-         last_seen_at = now(),
-         resolved_at = CASE WHEN i.detail = excluded.detail THEN i.resolved_at END,
-         resolved_by = CASE WHEN i.detail = excluded.detail THEN i.resolved_by END,
-         note = CASE WHEN i.detail = excluded.detail THEN i.note END
-       RETURNING NOT EXISTS (SELECT 1 FROM old WHERE old.detail = $3) AS is_new`,
-      [type, subject, detail],
-    )) as [{ is_new: boolean }];
+    const [row] = await this.prisma.$queryRaw<[{ is_new: boolean }]>`
+      WITH old AS (
+        SELECT detail FROM reconciliation_issues WHERE type = ${type} AND subject = ${subject}
+      )
+      INSERT INTO reconciliation_issues AS i (type, subject, detail)
+      VALUES (${type}, ${subject}, ${detail})
+      ON CONFLICT (type, subject) DO UPDATE SET
+        detail = excluded.detail,
+        last_seen_at = now(),
+        resolved_at = CASE WHEN i.detail = excluded.detail THEN i.resolved_at END,
+        resolver_uid = CASE WHEN i.detail = excluded.detail THEN i.resolver_uid END,
+        note = CASE WHEN i.detail = excluded.detail THEN i.note END
+      RETURNING NOT EXISTS (SELECT 1 FROM old WHERE old.detail = ${detail}) AS is_new`;
     return row.is_new;
   }
 
-  findIssues(includeResolved: boolean): Promise<ReconciliationIssue[]> {
-    return this.dataSource.manager.find(ReconciliationIssue, {
-      where: includeResolved ? {} : { resolvedAt: IsNull() },
-      order: { firstSeenAt: 'DESC' },
+  async findIssues(includeResolved: boolean): Promise<ReconciliationIssue[]> {
+    const rows = await this.prisma.reconciliation_issues.findMany({
+      where: includeResolved ? {} : { resolved_at: null },
+      orderBy: { first_seen_at: 'desc' },
       take: MAX_ISSUES,
     });
+    return rows.map(toIssue);
   }
 
-  findIssue(id: string): Promise<ReconciliationIssue | null> {
-    return this.dataSource.manager.findOneBy(ReconciliationIssue, { id });
+  async findIssue(uid: string): Promise<ReconciliationIssue | null> {
+    const row = await this.prisma.reconciliation_issues.findUnique({ where: { uid } });
+    return row && toIssue(row);
   }
 
   /** Only if the issue still says what the admin looked at. */
   async resolveIssue(
-    id: string,
+    uid: string,
     detail: string,
     note: string,
-    resolvedBy: string | null,
+    resolverUid: string | null,
   ): Promise<boolean> {
-    const result = await this.dataSource.manager.update(
-      ReconciliationIssue,
-      { id, detail, resolvedAt: IsNull() },
-      { resolvedAt: new Date(), resolvedBy, note },
-    );
-    return (result.affected ?? 0) > 0;
+    const { count } = await this.prisma.reconciliation_issues.updateMany({
+      where: { uid, detail, resolved_at: null },
+      data: { resolved_at: new Date(), resolver_uid: resolverUid, note },
+    });
+    return count > 0;
   }
 
   async findAdminEmails(): Promise<string[]> {
-    const admins = await this.dataSource.manager.findBy(User, { role: 'ADMIN' });
-    return admins.filter(({ emailVerifiedAt }) => emailVerifiedAt).map(({ email }) => email);
+    const admins = await this.prisma.users.findMany({
+      where: { role: 'ADMIN', email_verified_at: { not: null } },
+      select: { email: true },
+    });
+    return admins.map(({ email }) => email);
   }
 }

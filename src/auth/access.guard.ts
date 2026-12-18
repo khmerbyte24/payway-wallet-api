@@ -15,7 +15,7 @@ import {
   type AuthenticatedRequest,
 } from './access.decorator.js';
 import { AuthService } from './auth.service.js';
-import type { User } from './user.entity.js';
+import type { User } from './user.model.js';
 
 @Injectable()
 export class AccessGuard implements CanActivate {

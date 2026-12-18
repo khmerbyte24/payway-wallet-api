@@ -17,7 +17,7 @@ const send = (path: string, body: object) =>
 
 describe('register and login', () => {
   it('logs in, reads the profile and logs out', async () => {
-    const { userId } = await testApp.signIn('dara@shop.test');
+    const { userUid } = await testApp.signIn('dara@shop.test');
     const loggedIn = await send('/auth/login', {
       email: ' DARA@shop.test ',
       password: PASSWORD,
@@ -29,7 +29,7 @@ describe('register and login', () => {
         [method](`/api/v1${path}`)
         .auth(token, { type: 'bearer' });
     const me = await as('get', '/auth/me').expect(200);
-    expect(me.body.data).toEqual({ id: userId, email: 'dara@shop.test', role: 'USER' });
+    expect(me.body.data).toEqual({ uid: userUid, email: 'dara@shop.test', role: 'USER' });
 
     await as('post', '/auth/logout').expect(204);
     await as('get', '/auth/me').expect(401);
@@ -112,8 +112,8 @@ describe('register and login', () => {
 describe('own wallet', () => {
   it('tops up the wallet of the signed-in user', async () => {
     const dara = await testApp.signIn('dara@shop.test');
-    const { body } = await dara.post('/me/topups', { amount: 10, currency: 'USD' }).expect(201);
-    const tranId = body.data.tranId as string;
+    const { body } = await dara.post('/me/top-ups', { amount: 10, currency: 'USD' }).expect(201);
+    const tranId = body.data.tran_id as string;
     testApp.payway.setStatus(tranId, 'APPROVED');
     await testApp.callback({ tran_id: tranId }).expect(200);
 
@@ -128,41 +128,41 @@ describe('own wallet', () => {
   it('allows 5 unpaid top-ups at a time, of at most an hour', async () => {
     const dara = await testApp.signIn('dara@shop.test');
     const topUp = { amount: 1, currency: 'USD' };
-    await dara.post('/me/topups', { ...topUp, lifetimeMinutes: 61 }).expect(400);
+    await dara.post('/me/top-ups', { ...topUp, lifetime_minutes: 61 }).expect(400);
     const tranIds: string[] = [];
     for (let i = 0; i < 5; i++) {
-      tranIds.push((await dara.post('/me/topups', topUp).expect(201)).body.data.tranId);
+      tranIds.push((await dara.post('/me/top-ups', topUp).expect(201)).body.data.tran_id);
     }
-    await dara.post('/me/topups', topUp).expect(409);
+    await dara.post('/me/top-ups', topUp).expect(409);
 
     testApp.payway.setStatus(tranIds[0]!, 'APPROVED');
     await testApp.callback({ tran_id: tranIds[0] }).expect(200);
-    await dara.post('/me/topups', topUp).expect(201);
+    await dara.post('/me/top-ups', topUp).expect(201);
   });
 
   it('hides everything from other users', async () => {
     const dara = await testApp.signIn('dara@shop.test');
     const sok = await testApp.signIn('sok@shop.test');
-    const { body } = await dara.post('/me/topups', { amount: 10, currency: 'USD' }).expect(201);
+    const { body } = await dara.post('/me/top-ups', { amount: 10, currency: 'USD' }).expect(201);
 
-    await sok.get(`/me/payments/${body.data.tranId}`).expect(404);
+    await sok.get(`/me/payments/${body.data.tran_id}`).expect(404);
     expect((await sok.get('/me/wallets').expect(200)).body.data).toEqual([]);
-    await sok.get(`/wallets/${dara.userId}`).expect(403);
-    await sok.post(`/wallets/${dara.userId}/topups`, { amount: 1, currency: 'USD' }).expect(401);
+    await sok.get(`/wallet/${dara.userUid}`).expect(403);
+    await sok.post(`/wallet/${dara.userUid}/top-ups`, { amount: 1, currency: 'USD' }).expect(401);
   });
 
   it('does not show ordinary order payments to users', async () => {
     const dara = await testApp.signIn('dara@shop.test');
-    const order = { orderId: 'ORDER-1', amount: 1, currency: 'USD' };
-    const { body } = await testApp.post('/payments/qr', order).expect(201);
-    await dara.get(`/me/payments/${body.data.tranId}`).expect(404);
+    const order = { order_id: 'ORDER-1', amount: 1, currency: 'USD' };
+    const { body } = await testApp.post('/payment/qr', order).expect(201);
+    await dara.get(`/me/payments/${body.data.tran_id}`).expect(404);
   });
 
   it('refuses an attempt to choose another user in the body', async () => {
     const dara = await testApp.signIn('dara@shop.test');
     const sok = await testApp.signIn('sok@shop.test');
     await dara
-      .post('/me/topups', { amount: 1, currency: 'USD', userId: sok.userId })
+      .post('/me/top-ups', { amount: 1, currency: 'USD', user_uid: sok.userUid })
       .expect(400);
   });
 });
@@ -171,27 +171,27 @@ describe('roles', () => {
   it('lets an admin look, but not move money', async () => {
     const admin = await testApp.signIn('admin@shop.test', 'ADMIN');
     const dara = await testApp.signIn('dara@shop.test');
-    const { body } = await dara.post('/me/topups', { amount: 10, currency: 'USD' }).expect(201);
-    const { tranId } = body.data;
+    const { body } = await dara.post('/me/top-ups', { amount: 10, currency: 'USD' }).expect(201);
+    const { tran_id: tranId } = body.data;
 
-    await admin.get(`/wallets/${dara.userId}`).expect(200);
-    await admin.get(`/wallets/${dara.userId}/entries?currency=USD`).expect(200);
-    await admin.get(`/payments/${tranId}`).expect(200);
-    await admin.post(`/payments/${tranId}/check`).expect(200);
+    await admin.get(`/wallet/${dara.userUid}`).expect(200);
+    await admin.get(`/wallet/${dara.userUid}/entries?currency=USD`).expect(200);
+    await admin.get(`/payment/${tranId}`).expect(200);
+    await admin.post(`/payment/${tranId}/check`).expect(200);
 
     const spend = { amount: 1, currency: 'USD', reference: 'X' };
-    await admin.post(`/wallets/${dara.userId}/spend`, spend).expect(401);
-    await admin.post(`/payments/${tranId}/close`).expect(401);
+    await admin.post(`/wallet/${dara.userUid}/spend`, spend).expect(401);
+    await admin.post(`/payment/${tranId}/close`).expect(401);
   });
 
   it('keeps users out of every admin and server route', async () => {
     const dara = await testApp.signIn('dara@shop.test');
-    await dara.get('/payments/X').expect(403);
-    await dara.post('/payments/X/check').expect(403);
-    await dara.post('/payments/X/close').expect(401);
-    await dara.post('/payments/qr', { orderId: 'A', amount: 1, currency: 'USD' }).expect(401);
+    await dara.get('/payment/X').expect(403);
+    await dara.post('/payment/X/check').expect(403);
+    await dara.post('/payment/X/close').expect(401);
+    await dara.post('/payment/qr', { order_id: 'A', amount: 1, currency: 'USD' }).expect(401);
     const spend = { amount: 1, currency: 'USD', reference: 'X' };
-    await dara.post(`/wallets/${dara.userId}/spend`, spend).expect(401);
+    await dara.post(`/wallet/${dara.userUid}/spend`, spend).expect(401);
   });
 
   it('refuses the API key on user routes, because it belongs to no user', async () => {

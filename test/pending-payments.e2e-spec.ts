@@ -4,7 +4,7 @@ import { TestApp } from './test-app.js';
 
 let testApp: TestApp;
 let job: PendingPaymentsJob;
-let userId: string;
+let userUid: string;
 
 beforeAll(async () => {
   testApp = await TestApp.start();
@@ -13,16 +13,16 @@ beforeAll(async () => {
 beforeEach(async () => {
   await testApp.clear();
   testApp.payway.checked = [];
-  userId = await testApp.createUser('user@shop.test');
+  userUid = await testApp.createUser('user@shop.test');
 });
 afterAll(() => testApp?.stop());
 
 /** Creates a 15-minute top-up, then moves it into the past. */
 const topUpFrom = async (minutesAgo: number): Promise<string> => {
   const { body } = await testApp
-    .post(`/wallets/${userId}/topups`, { amount: 10, currency: 'USD' })
+    .post(`/wallet/${userUid}/top-ups`, { amount: 10, currency: 'USD' })
     .expect(201);
-  const tranId = body.data.tranId as string;
+  const tranId = body.data.tran_id as string;
   await testApp.sql(
     `UPDATE payments SET created_at = created_at - $2::int * interval '1 minute',
                          expires_at = expires_at - $2::int * interval '1 minute'
@@ -33,10 +33,10 @@ const topUpFrom = async (minutesAgo: number): Promise<string> => {
 };
 
 const statusOf = async (tranId: string): Promise<string> =>
-  (await testApp.get(`/payments/${tranId}`).expect(200)).body.data.status;
+  (await testApp.get(`/payment/${tranId}`).expect(200)).body.data.status;
 
 const balance = async (): Promise<number> =>
-  (await testApp.get(`/wallets/${userId}`).expect(200)).body.data[0].balance;
+  (await testApp.get(`/wallet/${userUid}`).expect(200)).body.data[0].balance;
 
 describe('pending payments job', () => {
   it('credits a top-up whose callback never arrived', async () => {

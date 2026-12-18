@@ -1,8 +1,8 @@
 import { addMoney, isSameAmount } from '../common/money.js';
-import type { Payment } from '../payments/payment.entity.js';
-import type { Refund } from '../payments/refund.entity.js';
+import type { Payment } from '../payments/payment.model.js';
+import type { Refund } from '../payments/refund.model.js';
 import type { ListedTransaction } from '../payway/payway.types.js';
-import type { DayTotals, IssueType, SideTotals } from './reconciliation.entities.js';
+import type { DayTotals, IssueType, SideTotals } from './reconciliation.models.js';
 
 export interface Issue {
   type: IssueType;
@@ -53,8 +53,8 @@ export function findIssues(
   return issue(
     'REFUND_MISMATCH',
     `PayWay refunded ${listed.refundedAmount}, this API refunded ${sum(refunds, ['SUCCEEDED'])}` +
-      (payment.walletId
-        ? `; wallet ${payment.walletId} was credited ${credited} of ${payment.amount}`
+      (payment.wallet_uid
+        ? `; wallet ${payment.wallet_uid} was credited ${credited} of ${payment.amount}`
         : ''),
   );
 }
@@ -65,12 +65,12 @@ function isRefundExplained(
   refunds: Refund[],
   credited: number,
 ): boolean {
-  if (!refunds.every(({ updatedAt }) => isSettled(updatedAt))) return true;
+  if (!refunds.every(({ updated_at }) => isSettled(updated_at))) return true;
   const succeeded = sum(refunds, ['SUCCEEDED']);
   // No wallet to correct, so refunding an order in the PayWay portal is fine.
-  if (!payment.walletId && atPayway >= succeeded) return true;
+  if (!payment.wallet_uid && atPayway >= succeeded) return true;
   // Money refunded before we saw the payment was never credited.
-  const notCredited = payment.walletId ? addMoney(payment.amount, -credited) : 0;
+  const notCredited = payment.wallet_uid ? addMoney(payment.amount, -credited) : 0;
   return (
     isSameAmount(atPayway, addMoney(notCredited, succeeded)) ||
     isSameAmount(atPayway, addMoney(notCredited, sum(refunds, ['SUCCEEDED', 'PROCESSING'])))

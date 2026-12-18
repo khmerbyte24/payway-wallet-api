@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ListedTransaction } from '../payway/payway.types.js';
-import type { Payment } from '../payments/payment.entity.js';
-import type { Refund } from '../payments/refund.entity.js';
+import type { Payment } from '../payments/payment.model.js';
+import type { Refund } from '../payments/refund.model.js';
 import { findIssues } from './compare.js';
 
 const LONG_AGO = new Date('2026-01-01');
@@ -12,11 +12,11 @@ const listed = (values: Partial<ListedTransaction> = {}) =>
   }) as ListedTransaction;
 const payment = (values: Partial<Payment> = {}) =>
   ({
-    tranId: 'T1', walletId: 'W1', amount: 10, currency: 'USD', status: 'APPROVED',
-    refundedAmount: 0, updatedAt: LONG_AGO, ...values,
+    tran_id: 'T1', wallet_uid: 'W1', amount: 10, currency: 'USD', status: 'APPROVED',
+    refunded_amount: 0, updated_at: LONG_AGO, ...values,
   }) as Payment;
-const refund = (amount: number, status = 'SUCCEEDED', updatedAt = LONG_AGO) =>
-  ({ tranId: 'T1', amount, status, updatedAt }) as Refund;
+const refund = (amount: number, status = 'SUCCEEDED', updated_at = LONG_AGO) =>
+  ({ tran_id: 'T1', amount, status, updated_at }) as Refund;
 
 const typesOf = (transaction: ListedTransaction, ours: Payment[], refunds: Refund[] = [], credited = 10) =>
   findIssues(transaction, ours[0], refunds, credited).map(({ type }) => type);
@@ -51,7 +51,7 @@ describe('findIssues', () => {
 
   it('accepts an order refunded in the portal, as no wallet is involved', () => {
     const transaction = listed({ status: 'REFUNDED', refundedAmount: 4 });
-    expect(typesOf(transaction, [payment({ walletId: null })])).toEqual([]);
+    expect(typesOf(transaction, [payment({ wallet_uid: null })])).toEqual([]);
   });
 
   it('accepts a refund in progress whether or not PayWay shows it yet', () => {

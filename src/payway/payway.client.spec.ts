@@ -47,7 +47,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('generateQr', () => {
+describe('PaywayClient.generateQr', () => {
   it('signs the fields in the order PayWay documents', async () => {
     reply(qrBody);
 
@@ -89,7 +89,7 @@ describe('generateQr', () => {
   });
 });
 
-describe('checkTransaction', () => {
+describe('PaywayClient.checkTransaction', () => {
   it('returns the verified transaction', async () => {
     reply({
       data: {
@@ -121,7 +121,7 @@ describe('checkTransaction', () => {
   });
 });
 
-describe('transport failures', () => {
+describe('PaywayClient.closeTransaction', () => {
   it('maps a network failure to PaywayUnavailableError', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
     await expect(client.closeTransaction('TRX1')).rejects.toBeInstanceOf(PaywayUnavailableError);
@@ -133,7 +133,7 @@ describe('transport failures', () => {
   });
 });
 
-describe('refunded totals', () => {
+describe('PaywayClient.getTransactionDetails', () => {
   const data = {
     transaction_id: 'TRX1',
     transaction_date: '2026-12-15 10:00:00',
@@ -159,7 +159,7 @@ describe('refunded totals', () => {
   });
 });
 
-describe('listPaidTransactions', () => {
+describe('PaywayClient.listPaidTransactions', () => {
   const page = (...ids: string[]) => ({
     data: ids.map((id) => ({
       transaction_id: id,

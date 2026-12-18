@@ -6,7 +6,7 @@ import {
   RUN_STATUSES,
   type IssueType,
   type RunStatus,
-} from '../reconciliation.entities.js';
+} from '../reconciliation.models.js';
 
 export class ResolveIssueDto {
   @ApiProperty({ example: 'Charged the wallet 4 USD, reference PORTAL-REFUND-1' })
@@ -16,19 +16,22 @@ export class ResolveIssueDto {
   @MaxLength(500)
   note!: string;
 
-  @ApiProperty({ description: 'The detail of the issue as you read it, to prove it has not changed' })
+  @ApiProperty({
+    example: 'PayWay refunded 4, this API refunded 0',
+    description: 'The detail of the issue as you read it, to prove it has not changed',
+  })
   @IsString()
   @IsNotEmpty()
   detail!: string;
 }
 
 export class IssuesQueryDto {
-  @ApiProperty({ required: false, default: false })
+  @ApiProperty({ required: false, default: false, example: false })
   @Transform(({ value }: { value: unknown }) =>
     value === 'true' ? true : value === 'false' ? false : value,
   )
   @IsBoolean()
-  includeResolved: boolean = false;
+  include_resolved: boolean = false;
 }
 
 export class SideTotalsDto {
@@ -58,82 +61,66 @@ export class DayTotalsDto {
 
 export class RunDto {
   @ApiProperty({ example: '2026-12-15', description: 'Last day of the 31 days it covers' })
-  reportDate!: string;
+  report_date!: string;
 
-  @ApiProperty({ enum: RUN_STATUSES })
+  @ApiProperty({ enum: RUN_STATUSES, example: 'COMPLETED' })
   status!: RunStatus;
 
   @ApiProperty({ type: [DayTotalsDto], description: 'Days without paid payments are left out' })
   days!: DayTotalsDto[];
 
-  @ApiProperty({ description: 'Paid payments we had missed, now APPROVED and credited' })
+  @ApiProperty({ example: 0, description: 'Paid payments we had missed, now APPROVED and credited' })
   recovered!: number;
 
-  @ApiProperty({ description: 'Issues that were new or had changed' })
-  newIssues!: number;
+  @ApiProperty({ example: 1, description: 'Issues that were new or had changed' })
+  new_issues!: number;
 
-  @ApiProperty()
+  @ApiProperty({ example: 1 })
   attempts!: number;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({ type: String, nullable: true, example: null })
   error!: string | null;
 
-  @ApiProperty()
-  startedAt!: Date;
+  @ApiProperty({ example: '2026-12-16T01:00:00.000Z' })
+  started_at!: Date;
 
-  @ApiProperty({ type: Date, nullable: true })
-  finishedAt!: Date | null;
+  @ApiProperty({ type: Date, nullable: true, example: '2026-12-16T01:00:05.000Z' })
+  finished_at!: Date | null;
 }
 
 export class IssueDto {
-  @ApiProperty()
-  id!: string;
+  @ApiProperty({ format: 'uuid', example: '01935283-8939-788d-860a-1b7222b0596f' })
+  uid!: string;
 
-  @ApiProperty({ enum: ISSUE_TYPES })
+  @ApiProperty({ enum: ISSUE_TYPES, example: 'REFUND_MISMATCH' })
   type!: IssueType;
 
-  @ApiProperty({ description: 'PayWay tran_id, or the wallet ID for LEDGER_MISMATCH' })
+  @ApiProperty({
+    example: 'MJ8K2L0A1B2C3D4E5F60',
+    description: 'PayWay tran_id, or the wallet uid for LEDGER_MISMATCH',
+  })
   subject!: string;
 
   @ApiProperty({ example: 'PayWay refunded 4, this API refunded 0 (wallet 5f0c…)' })
   detail!: string;
 
-  @ApiProperty()
-  firstSeenAt!: Date;
+  @ApiProperty({ example: '2026-12-16T01:00:03.000Z' })
+  first_seen_at!: Date;
 
-  @ApiProperty()
-  lastSeenAt!: Date;
+  @ApiProperty({ example: '2026-12-17T01:00:03.000Z' })
+  last_seen_at!: Date;
 
-  @ApiProperty({ type: Date, nullable: true })
-  resolvedAt!: Date | null;
+  @ApiProperty({ type: Date, nullable: true, example: null })
+  resolved_at!: Date | null;
 
-  @ApiProperty({ type: String, nullable: true, description: 'Admin user ID, null for the API key' })
-  resolvedBy!: string | null;
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: null,
+    description: 'Admin user uid, null for the API key',
+  })
+  resolver_uid!: string | null;
 
-  @ApiProperty({ type: String, nullable: true })
+  @ApiProperty({ type: String, nullable: true, example: null })
   note!: string | null;
-}
-
-export class RunsResponse {
-  @ApiProperty({ example: true })
-  success!: boolean;
-
-  @ApiProperty({ type: [RunDto] })
-  data!: RunDto[];
-}
-
-export class IssuesResponse {
-  @ApiProperty({ example: true })
-  success!: boolean;
-
-  @ApiProperty({ type: [IssueDto] })
-  data!: IssueDto[];
-}
-
-export class IssueResponse {
-  @ApiProperty({ example: true })
-  success!: boolean;
-
-  @ApiProperty({ type: IssueDto })
-  data!: IssueDto;
 }

@@ -6,3 +6,6 @@ coverage/
 !.env.example
 *.log
 .DS_Store
+
+# Made by `prisma generate`, which `npm install` runs.
+src/generated/

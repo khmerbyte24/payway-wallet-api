@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-describe('PendingPaymentsJob schedule', () => {
+describe('PendingPaymentsJob.onApplicationBootstrap', () => {
   it('runs at startup, keeps running after a failed round, and stops on shutdown', async () => {
     claimDue.mockRejectedValueOnce(new Error('database is down'));
     const job = jobEvery(30);

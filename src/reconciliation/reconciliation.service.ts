@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { BackgroundTasks } from '../common/background-tasks.js';
 import { MailService } from '../mail/mail.service.js';
-import type { Payment } from '../payments/payment.entity.js';
+import type { Payment } from '../payments/payment.model.js';
 import { PaymentsRepository } from '../payments/payments.repository.js';
 import { PaywayClient } from '../payway/payway.client.js';
 import type { ListedTransaction } from '../payway/payway.types.js';
@@ -16,7 +16,7 @@ import {
 } from './compare.js';
 import { cambodianDay, splitIntoWindows, startOfDay, type DayWindow } from './days.js';
 import { failedRunMail, newIssuesMail } from './reconciliation-mails.js';
-import type { ReconciliationIssue, ReconciliationRun } from './reconciliation.entities.js';
+import type { ReconciliationIssue, ReconciliationRun } from './reconciliation.models.js';
 import { ReconciliationRepository } from './reconciliation.repository.js';
 
 /**
@@ -74,16 +74,16 @@ export class ReconciliationService {
   }
 
   async resolveIssue(
-    id: string,
+    uid: string,
     detail: string,
     note: string,
-    resolvedBy: string | null,
+    resolverUid: string | null,
   ): Promise<ReconciliationIssue> {
-    const isResolved = await this.repository.resolveIssue(id, detail, note, resolvedBy);
-    const issue = await this.repository.findIssue(id);
-    if (!issue) throw new NotFoundException(`Issue ${id} was not found`);
+    const isResolved = await this.repository.resolveIssue(uid, detail, note, resolverUid);
+    const issue = await this.repository.findIssue(uid);
+    if (!issue) throw new NotFoundException(`Issue ${uid} was not found`);
     if (!isResolved) throw new ConflictException(
-        issue.resolvedAt ? 'This issue is already resolved' : 'This issue changed, read it again',
+        issue.resolved_at ? 'This issue is already resolved' : 'This issue changed, read it again',
       );
     return issue;
   }
@@ -100,7 +100,12 @@ export class ReconciliationService {
       try {
         newIssues += await work();
       } catch (error) {
-        errors.push(error instanceof Error ? error.message : String(error));
+        const message = error instanceof Error ? error.message : String(error);
+        this.logger.error(
+          `A step of reconciling ${reportDate} failed: ${message}`,
+          error instanceof Error ? error.stack : undefined,
+        );
+        errors.push(message);
       }
     };
 
@@ -154,7 +159,7 @@ export class ReconciliationService {
     const credits = await this.repository.findCredits(tranIds);
     const refunds = Map.groupBy(
       await this.repository.findRefunds(tranIds),
-      ({ tranId }) => tranId,
+      ({ tran_id }) => tran_id,
     );
     const missing = await this.findMissing(window, new Set(tranIds));
 
@@ -183,7 +188,7 @@ export class ReconciliationService {
           const payment = payments.get(tranId);
           return payment && isPaid(payment) ? [toMovement(payment, day)] : [];
         }),
-        ...missing.map((payment) => toMovement(payment, cambodianDay(payment.createdAt))),
+        ...missing.map((payment) => toMovement(payment, cambodianDay(payment.created_at))),
       ],
     };
   }
@@ -198,7 +203,7 @@ export class ReconciliationService {
     for (const transaction of listed) {
       const payment = stored.get(transaction.tranId);
       if (!payment || !hasSameAmount(transaction, payment)) continue;
-      const isCurrent = isPaid(payment) && transaction.refundedAmount <= payment.refundedAmount;
+      const isCurrent = isPaid(payment) && transaction.refundedAmount <= payment.refunded_amount;
       if (isCurrent) continue;
       const hasChanged = await this.payments.applyVerified(transaction.tranId, transaction);
       if (hasChanged && !isPaid(payment)) {
@@ -213,14 +218,14 @@ export class ReconciliationService {
     const from = startOfDay(window.from).getTime() + DAY_EDGE_MS;
     const to = startOfDay(cambodianDay(startOfDay(window.to), 1)).getTime() - DAY_EDGE_MS;
     const paid = await this.repository.findPaidBetween(new Date(from), new Date(to));
-    return paid.filter(({ tranId, updatedAt }) => !known.has(tranId) && isSettled(updatedAt));
+    return paid.filter(({ tran_id, updated_at }) => !known.has(tran_id) && isSettled(updated_at));
   }
 
   private async checkLedger(): Promise<Issue[]> {
     const wallets = await this.repository.findBrokenWallets();
-    return wallets.map(({ id, balance, ledger }) => ({
+    return wallets.map(({ uid, balance, ledger }) => ({
       type: 'LEDGER_MISMATCH',
-      subject: id,
+      subject: uid,
       detail: `The balance is ${balance}, the ledger adds up to ${ledger}`,
     }));
   }
@@ -233,18 +238,18 @@ export class ReconciliationService {
 }
 
 function byTranId(payments: Payment[]): Map<string, Payment> {
-  return new Map(payments.map((payment) => [payment.tranId, payment]));
+  return new Map(payments.map((payment) => [payment.tran_id, payment]));
 }
 
 function toMovement(payment: Payment, day: string): Movement {
-  const { currency, amount, refundedAmount } = payment;
-  return { day, currency, amount, refunded: refundedAmount };
+  const { currency, amount, refunded_amount } = payment;
+  return { day, currency, amount, refunded: refunded_amount };
 }
 
-function describeMissing({ tranId, status, amount, currency }: Payment): Issue {
+function describeMissing({ tran_id, status, amount, currency }: Payment): Issue {
   return {
     type: 'MISSING_AT_PAYWAY',
-    subject: tranId,
+    subject: tran_id,
     detail: `${status} here for ${amount} ${currency}, but PayWay does not list it as paid`,
   };
 }

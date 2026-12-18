@@ -1,10 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { CURRENCIES, type Currency } from '../../payway/payway.types.js';
-import { ENTRY_TYPES, type EntryType, type WalletEntry } from '../wallet-entry.entity.js';
-import type { Wallet } from '../wallet.entity.js';
+import { ENTRY_TYPES, type EntryType, type WalletEntry } from '../wallet-entry.model.js';
+import type { Wallet } from '../wallet.model.js';
 
 export class WalletDto {
-  @ApiProperty({ enum: CURRENCIES })
+  @ApiProperty({ enum: CURRENCIES, example: 'USD' })
   currency!: Currency;
 
   @ApiProperty({ example: 7.5 })
@@ -16,50 +16,29 @@ export class WalletDto {
 }
 
 export class WalletEntryDto {
-  @ApiProperty({ example: '42' })
+  @ApiProperty({ example: '42', description: 'Also the cursor for the next page' })
   id!: string;
 
-  @ApiProperty({ enum: ENTRY_TYPES })
+  @ApiProperty({ enum: ENTRY_TYPES, example: 'SPEND' })
   type!: EntryType;
 
   @ApiProperty({ example: -2.5, description: 'Positive for money in, negative for money out' })
   amount!: number;
 
   @ApiProperty({ example: 7.5 })
-  balanceAfter!: number;
+  balance_after!: number;
 
-  @ApiProperty({ example: 'PURCHASE-1001', description: 'tranId for TOPUP, yours for SPEND, refund ID for REFUND and REVERSAL' })
+  @ApiProperty({
+    example: 'PURCHASE-1001',
+    description: 'tran_id for TOPUP, yours for SPEND, refund uid for REFUND and REVERSAL',
+  })
   reference!: string;
 
-  @ApiProperty()
-  createdAt!: Date;
+  @ApiProperty({ example: '2026-12-18T09:00:00.000Z' })
+  created_at!: Date;
 
   static from(entry: WalletEntry): WalletEntryDto {
-    const { id, type, amount, balanceAfter, reference, createdAt } = entry;
-    return { id, type, amount, balanceAfter, reference, createdAt };
+    const { id, type, amount, balance_after, reference, created_at } = entry;
+    return { id, type, amount, balance_after, reference, created_at };
   }
-}
-
-export class WalletsResponse {
-  @ApiProperty({ example: true })
-  success!: boolean;
-
-  @ApiProperty({ type: [WalletDto] })
-  data!: WalletDto[];
-}
-
-export class WalletEntryResponse {
-  @ApiProperty({ example: true })
-  success!: boolean;
-
-  @ApiProperty({ type: WalletEntryDto })
-  data!: WalletEntryDto;
-}
-
-export class WalletEntriesResponse {
-  @ApiProperty({ example: true })
-  success!: boolean;
-
-  @ApiProperty({ type: [WalletEntryDto] })
-  data!: WalletEntryDto[];
 }

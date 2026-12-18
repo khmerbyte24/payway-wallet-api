@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { BackgroundTasks } from '../src/common/background-tasks.js';
 import { EmailCodesService } from '../src/auth/email-codes.service.js';
 import { hashPassword } from '../src/auth/password.js';
-import type { User } from '../src/auth/user.entity.js';
+import type { User } from '../src/auth/user.model.js';
 import { PASSWORD, TestApp } from './test-app.js';
 
 let testApp: TestApp;
@@ -50,12 +50,12 @@ const wait = (minutes: number) =>
 describe('registering', () => {
   it('gives access only after the emailed code is entered', async () => {
     const registered = await register(PASSWORD, '  Dara@Shop.Test ');
-    expect(registered.body).toEqual({ success: true });
+    expect(registered.body).toEqual({ isSuccess: true });
     expect(testApp.outbox).toHaveLength(1);
     expect(testApp.outbox[0]).toMatchObject({ to: EMAIL });
 
     const blocked = await login().expect(403);
-    expect(blocked.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+    expect(blocked.body.error).toBe('EMAIL_NOT_VERIFIED');
 
     const verified = await verify(lastCode()).expect(200);
     expect(verified.body.data).toMatchObject({ user: { email: EMAIL }, token: expect.any(String) });
@@ -101,7 +101,7 @@ describe('registering', () => {
   it('never changes the password of an account verified a moment earlier', async () => {
     const dara = await testApp.signIn(EMAIL);
     // What a register request still holds if it read the user just before that.
-    const stale = { id: dara.userId, email: EMAIL, emailVerifiedAt: null } as User;
+    const stale = { uid: dara.userUid, email: EMAIL, email_verified_at: null } as User;
     const attackerPassword = 'attacker-horse-battery';
     const codes = testApp.app.get(EmailCodesService);
 

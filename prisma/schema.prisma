@@ -1,0 +1,203 @@
+// The tables, as the app sees them. What Prisma cannot describe lives only in the
+// migrations: CHECK constraints, the trigger that keeps wallet_entries append-only,
+// the uuid_v7() function and the partial indexes. Change the schema with
+// `npm run db:migrate:new`, then delete the DROP and CREATE of idx_payments_unsettled
+// from the new migration: Prisma does not recognize how Postgres writes back its
+// WHERE clause.
+//
+// Conventions: snake_case plural models and snake_case columns, so DTOs can be spread
+// into `data`. Surrogate keys are `uid` (UUIDv7, made by the database so that raw SQL
+// inserts get one too) and foreign keys are `<entity>_uid`. Natural keys stay where the
+// outside world owns the identifier: PayWay's tran_id, a token hash, an email, a day.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+  previewFeatures     = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model users {
+  uid               String    @id @default(dbgenerated("uuid_v7()")) @db.Uuid
+  /// Always lower case.
+  email             String    @unique(map: "uq_users_email") @db.VarChar(254)
+  password_hash     String    @db.VarChar(200)
+  role              String    @default("USER") @db.VarChar(10)
+  /// Null until the owner entered the code we emailed. Such users cannot log in.
+  email_verified_at DateTime? @db.Timestamptz(6)
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+
+  sessions        sessions[]
+  email_codes     email_codes[]
+  wallets         wallets[]
+  refunds         refunds[]
+  resolved_issues reconciliation_issues[]
+}
+
+model sessions {
+  /// SHA-256 of the token. The token itself is never stored.
+  token_hash String   @id @db.Char(64)
+  user_uid   String   @db.Uuid
+  expires_at DateTime @db.Timestamptz(6)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  user users @relation(fields: [user_uid], references: [uid], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_uid], map: "idx_sessions_user_uid")
+}
+
+/// Not tied to users: unknown emails are counted too, so the limit does not
+/// reveal which emails have an account.
+model login_attempts {
+  email      String   @id @db.VarChar(254)
+  count      Int
+  started_at DateTime @db.Timestamptz(6)
+
+  @@index([started_at], map: "idx_login_attempts_started_at")
+}
+
+model email_codes {
+  user_uid       String   @db.Uuid
+  purpose        String   @db.VarChar(20)
+  code_hash      String   @db.Char(64)
+  expires_at     DateTime @db.Timestamptz(6)
+  sent_at        DateTime @db.Timestamptz(6)
+  day_started_at DateTime @db.Timestamptz(6)
+  sent_that_day  Int
+
+  user users @relation(fields: [user_uid], references: [uid], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([user_uid, purpose])
+}
+
+/// Keyed by PayWay's tran_id: it is what PayWay, its callback and the merchant know.
+model payments {
+  tran_id         String    @id @db.VarChar(20)
+  order_id        String    @db.VarChar(64)
+  /// The wallet this payment tops up, or null for an ordinary order.
+  wallet_uid      String?   @db.Uuid
+  amount          Decimal   @db.Decimal(14, 2)
+  currency        String    @db.VarChar(3)
+  payment_option  String    @db.VarChar(20)
+  status          String    @db.VarChar(10)
+  qr_string       String?
+  deeplink        String?
+  approval_code   String?   @db.VarChar(50)
+  paid_amount     Decimal?  @db.Decimal(14, 2)
+  paid_currency   String?   @db.VarChar(3)
+  refunded_amount Decimal   @default(0) @db.Decimal(14, 2)
+  expires_at      DateTime  @db.Timestamptz(6)
+  /// When the pending payments job last asked PayWay about this payment.
+  last_checked_at DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  wallet  wallets?  @relation(fields: [wallet_uid], references: [uid], onDelete: NoAction, onUpdate: NoAction)
+  refunds refunds[]
+
+  @@index([order_id], map: "idx_payments_order_id")
+  @@index([created_at], map: "idx_payments_unsettled", where: raw("((status)::text = ANY ((ARRAY['PENDING'::character varying, 'EXPIRED'::character varying])::text[]))"))
+  @@index([created_at], map: "idx_payments_created_at")
+}
+
+model refunds {
+  uid             String    @id @default(dbgenerated("uuid_v7()")) @db.Uuid
+  tran_id         String    @db.VarChar(20)
+  /// Chosen by the caller, so that a retry is not a second refund.
+  reference       String    @db.VarChar(64)
+  amount          Decimal   @db.Decimal(14, 2)
+  /// PayWay's refunded total just before this refund, to recognize its effect.
+  refunded_before Decimal   @db.Decimal(14, 2)
+  status          String    @db.VarChar(10)
+  reason          String?   @db.VarChar(255)
+  /// The admin who asked, or null when it was the API key.
+  requester_uid   String?   @db.Uuid
+  failure_code    String?   @db.VarChar(20)
+  failure_message String?   @db.VarChar(255)
+  last_checked_at DateTime? @db.Timestamptz(6)
+  created_at      DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  payment   payments @relation(fields: [tran_id], references: [tran_id], onDelete: NoAction, onUpdate: NoAction)
+  requester users?   @relation(fields: [requester_uid], references: [uid], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([tran_id, reference], map: "uq_refunds_reference")
+  // PayWay only reports a total per payment, so two refunds of one payment with
+  // unknown results could not be told apart.
+  @@unique([tran_id], map: "uq_refunds_processing", where: raw("((status)::text = 'PROCESSING'::text)"))
+}
+
+/// One balance per user and currency. Changed only together with a wallet entry.
+model wallets {
+  uid        String   @id @default(dbgenerated("uuid_v7()")) @db.Uuid
+  user_uid   String   @db.Uuid
+  currency   String   @db.VarChar(3)
+  balance    Decimal  @default(0) @db.Decimal(14, 2)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  user     users            @relation(fields: [user_uid], references: [uid], onDelete: NoAction, onUpdate: NoAction, map: "fk_wallets_user")
+  entries  wallet_entries[]
+  payments payments[]
+
+  @@unique([user_uid, currency], map: "uq_wallets_user_currency")
+}
+
+/// One ledger line. The database refuses to update or delete these. The key is
+/// an identity column, not a uid: it gives the ledger a strict order, also
+/// within one millisecond, and is the cursor of the history pages.
+model wallet_entries {
+  id            BigInt   @id @default(autoincrement())
+  wallet_uid    String   @db.Uuid
+  type          String   @db.VarChar(10)
+  /// Positive for money in, negative for money out.
+  amount        Decimal  @db.Decimal(14, 2)
+  balance_after Decimal  @db.Decimal(14, 2)
+  /// PayWay tran_id for a TOPUP, your purchase ID for a SPEND, otherwise the refund uid.
+  reference     String   @db.VarChar(64)
+  created_at    DateTime @default(now()) @db.Timestamptz(6)
+
+  wallet wallets @relation(fields: [wallet_uid], references: [uid], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([wallet_uid, type, reference], map: "uq_wallet_entries_reference")
+  @@index([wallet_uid, id(sort: Desc)], map: "idx_wallet_entries_wallet_uid")
+}
+
+/// One report per Cambodian day. Repeating it replaces its result.
+model reconciliation_runs {
+  /// The last day it covers.
+  report_date DateTime  @id @db.Date
+  status      String    @db.VarChar(10)
+  days        Json      @default("[]")
+  /// Paid payments that everything else had missed, now paid here and credited.
+  recovered   Int       @default(0)
+  new_issues  Int       @default(0)
+  attempts    Int       @default(1)
+  error       String?   @db.VarChar(255)
+  started_at  DateTime  @default(now()) @db.Timestamptz(6)
+  finished_at DateTime? @db.Timestamptz(6)
+}
+
+/// A difference that a person has to look at.
+model reconciliation_issues {
+  uid           String    @id @default(dbgenerated("uuid_v7()")) @db.Uuid
+  type          String    @db.VarChar(20)
+  /// The PayWay tran_id, or the wallet uid for LEDGER_MISMATCH.
+  subject       String    @db.VarChar(64)
+  detail        String
+  first_seen_at DateTime  @default(now()) @db.Timestamptz(6)
+  last_seen_at  DateTime  @default(now()) @db.Timestamptz(6)
+  resolved_at   DateTime? @db.Timestamptz(6)
+  /// The admin, or null when it was the API key.
+  resolver_uid  String?   @db.Uuid
+  note          String?   @db.VarChar(500)
+
+  resolver users? @relation(fields: [resolver_uid], references: [uid], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([type, subject], map: "uq_reconciliation_issues")
+}
